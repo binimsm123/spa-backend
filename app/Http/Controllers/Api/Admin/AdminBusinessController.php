@@ -64,9 +64,20 @@ class AdminBusinessController extends Controller
         $rejected = "businesses.status = ? and coalesce(({$onboardingStatus->toSql()}) = ?, ({$latestReview->toSql()}) = ?, false)";
         $rejectionBindings = ['pending', ...$onboardingStatus->getBindings(), 'rejected', ...$latestReview->getBindings(), 'business.reject'];
         $status = $filters['status'] ?? null;
+        $onboardingReason = (clone $onboardingStatus)->select('rejection_reason');
+        $reviewReason = (clone $latestReview)->select('reason');
+        $suspensionReason = AuditLog::query()
+            ->selectRaw('case when action = ? then reason end', ['business.suspend'])
+            ->where('target_type', 'business')->whereColumn('target_id', 'businesses.id')
+            ->whereIn('action', ['business.suspend', 'business.reactivate', 'business.verify', 'business.reject'])
+            ->latest('created_at')->orderByDesc('id')->limit(1);
 
         $query = Business::query()->select('businesses.*')->with(['locations', 'categories', 'activeOwners:users.id,users.kyc_document,users.email,users.mobile'])
+            ->selectSub($suspensionReason, 'suspension_reason')
             ->selectRaw("case when {$rejected} then 1 else 0 end as is_rejected", $rejectionBindings)
+            ->selectRaw("case when ({$onboardingStatus->toSql()}) is null then ({$reviewReason->toSql()}) else ({$onboardingReason->toSql()}) end as rejection_reason", [
+                ...$onboardingStatus->getBindings(), ...$reviewReason->getBindings(), ...$onboardingReason->getBindings(),
+            ])
             ->when($request->user()->can('admin.bookings.manage'), fn ($q) => $q->withCount([
                 'bookingRequests as pending_booking_requests_count' => fn ($requests) => $requests->where('status', BookingRequestStatus::Pending->value)->scheduledAfterToday(),
             ]))

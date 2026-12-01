@@ -3,6 +3,7 @@
 use App\Models\AuditLog;
 use App\Models\Booking;
 use App\Models\Business;
+use App\Models\Category;
 use App\Models\Offer;
 use App\Models\Review;
 use App\Models\RewardConfiguration;
@@ -192,6 +193,38 @@ it('lists only platform admins in the admin user directory', function (): void {
         ->assertJsonPath('data.items.0.id', $admin->getKey());
 });
 
+it('soft deletes another platform admin and revokes their sessions', function (): void {
+    $target = actingAsSuperadmin();
+    $target->createToken('existing session');
+    $actor = actingAsSuperadmin();
+
+    $this->deleteJson('/api/v1/admin/admin-users/'.$target->id)->assertOk();
+
+    $this->assertSoftDeleted($target);
+    expect($target->tokens()->exists())->toBeFalse();
+    $this->assertDatabaseHas('audit_logs', [
+        'actor_user_id' => $actor->id,
+        'target_id' => $target->id,
+        'action' => 'user.deleted',
+    ]);
+    $this->getJson('/api/v1/admin/admin-users')->assertOk()
+        ->assertJsonCount(1, 'data.items')
+        ->assertJsonPath('data.items.0.id', $actor->id);
+});
+
+it('rejects deleting the signed-in admin, a non-admin target, or the last active admin', function (): void {
+    $admin = actingAsSuperadmin();
+    $this->deleteJson('/api/v1/admin/admin-users/'.$admin->id)->assertConflict();
+
+    $operator = User::factory()->create();
+    $operator->givePermissionTo('admin.dashboard.view', 'admin.users.manage');
+    $this->deleteJson('/api/v1/admin/admin-users/'.$operator->id)->assertNotFound();
+
+    $this->actingAs($operator, 'sanctum')->deleteJson('/api/v1/admin/admin-users/'.$admin->id)
+        ->assertConflict();
+    $this->assertNotSoftDeleted($admin);
+});
+
 it('lists users and disables an account with audit trail', function (): void {
     $admin = actingAsSuperadmin();
     [$customer] = actingAsCustomer();
@@ -221,7 +254,9 @@ it('verifies and suspends businesses with audit trail', function (): void {
         ->patchJson("/api/v1/admin/businesses/{$business->getKey()}/state", ['action' => 'reject', 'reason' => 'Missing documentation'])
         ->assertOk();
     $this->getJson('/api/v1/admin/businesses?status=rejected')->assertOk()
-        ->assertJsonPath('data.items.0.id', $business->getKey())->assertJsonPath('data.items.0.is_rejected', true);
+        ->assertJsonPath('data.items.0.id', $business->getKey())
+        ->assertJsonPath('data.items.0.is_rejected', true)
+        ->assertJsonPath('data.items.0.rejection_reason', 'Missing documentation');
 
     $this->actingAs($admin, 'sanctum')
         ->patchJson("/api/v1/admin/businesses/{$business->getKey()}/state", ['action' => 'verify'])
@@ -235,6 +270,13 @@ it('verifies and suspends businesses with audit trail', function (): void {
 
     expect($business->refresh()->status)->toBe('suspended')
         ->and(AuditLog::query()->where('action', 'business.suspend')->exists())->toBeTrue();
+
+    $this->getJson('/api/v1/admin/businesses?status=suspended')->assertOk()
+        ->assertJsonPath('data.items.0.suspension_reason', 'Policy violation');
+
+    $this->patchJson("/api/v1/admin/businesses/{$business->getKey()}/state", ['action' => 'reactivate'])->assertOk();
+    $this->getJson('/api/v1/admin/businesses?status=active')->assertOk()
+        ->assertJsonPath('data.items.0.suspension_reason', null);
 });
 
 it('creates platform-sponsored offers as admin', function (): void {
@@ -272,6 +314,18 @@ it('moderates reviews by hiding and restoring', function (): void {
         'currency' => 'NPR',
     ]);
 
+    [$otherBusiness] = createBusinessWithService();
+    $staff = User::factory()->create(["display_name" => "Assigned Therapist"]);
+    $booking->assignedStaffMembers()->attach($staff);
+    $booking->items()->create([
+        'service_id' => $service->getKey(),
+        'service_name_snapshot' => 'Original Massage',
+        'duration_minutes_snapshot' => 60,
+        'unit_price_minor' => 100000,
+        'currency' => 'NPR',
+        'quantity' => 1,
+    ]);
+
     $review = Review::query()->create([
         'booking_id' => $booking->getKey(),
         'user_id' => $customer->getKey(),
@@ -282,16 +336,40 @@ it('moderates reviews by hiding and restoring', function (): void {
     ]);
 
     $this->actingAs($admin, 'sanctum')
-        ->postJson("/api/v1/admin/reviews/{$review->getKey()}/hide", ['reason' => 'Spam content'])
+        ->getJson("/api/v1/admin/reviews?business_id={$business->getKey()}")
+        ->assertOk()
+        ->assertJsonPath('data.items.0.service_date', $booking->appointment_date->toDateString())
+        ->assertJsonPath('data.items.0.booked_service.name', 'Original Massage')
+        ->assertJsonPath('data.items.0.booked_service.service_prices.0.duration_minutes', 60)
+        ->assertJsonPath('data.items.0.staff.0.display_name', 'Assigned Therapist');
+
+    $this->getJson("/api/v1/admin/reviews?business_id={$otherBusiness->getKey()}")
+        ->assertOk()
+        ->assertJsonCount(0, 'data.items');
+
+    $this->postJson("/api/v1/admin/reviews/{$review->getKey()}/hide", ['reason' => 'Spam content'])
         ->assertOk();
 
-    expect($review->refresh()->is_hidden)->toBeTrue();
+    expect($review->refresh()->is_hidden)->toBeTrue()
+        ->and($business->refresh()->rating_count)->toBe(0);
+
+    $this->actingAs($customer, 'sanctum')
+        ->getJson("/api/v1/bookings/{$booking->getKey()}/completion")
+        ->assertOk()
+        ->assertJsonPath('data.has_review', true)
+        ->assertJsonPath('data.review', null);
 
     $this->actingAs($admin, 'sanctum')
         ->postJson("/api/v1/admin/reviews/{$review->getKey()}/restore")
         ->assertOk();
 
-    expect($review->refresh()->is_hidden)->toBeFalse();
+    expect($review->refresh()->is_hidden)->toBeFalse()
+        ->and($business->refresh()->rating_count)->toBe(1);
+
+    $this->actingAs($customer, 'sanctum')
+        ->getJson("/api/v1/bookings/{$booking->getKey()}/completion")
+        ->assertOk()
+        ->assertJsonPath('data.review.comments', 'Meh');
 });
 
 it('creates a new reward configuration without overwriting history', function (): void {
@@ -339,6 +417,47 @@ it('returns audit logs with actor details', function (): void {
         ->getJson('/api/v1/admin/audit-logs?action=test.action')
         ->assertOk()
         ->assertJsonPath('success', true);
+});
+
+it('filters catalog services by business and category together', function (): void {
+    actingAsSuperadmin();
+    [$business, $matching] = createBusinessWithService();
+    [, $otherBusinessService] = createBusinessWithService();
+    $category = Category::query()->create(['name' => 'Catalog test category', 'slug' => 'catalog-test-category']);
+    $matching->update(['category_id' => $category->id]);
+    $otherBusinessService->update(['category_id' => $category->id]);
+    $matching->replicate(['category_id', 'slug'])->forceFill(['slug' => 'uncategorized-service'])->save();
+
+    $this->getJson('/api/v1/admin/services?category_id='.$category->id)->assertOk()
+        ->assertJsonCount(2, 'data.items');
+    $this->getJson('/api/v1/admin/services?business_id='.$business->id.'&category_id='.$category->id)->assertOk()
+        ->assertJsonCount(1, 'data.items')
+        ->assertJsonPath('data.items.0.id', $matching->id)
+        ->assertJsonPath('data.items.0.business.name', $business->name)
+        ->assertJsonPath('data.items.0.category.name', $category->name);
+
+    $this->getJson('/api/v1/admin/catalog/businesses')->assertOk()
+        ->assertJsonCount(2, 'data.items');
+});
+
+it('soft deletes catalog services while retaining photos and prices', function (): void {
+    Storage::fake('public');
+    actingAsSuperadmin();
+    [$business, $service, $price] = createBusinessWithService();
+    $photo = $service->photos()->create(['path' => 'service.png', 'position' => 0]);
+    Storage::disk('public')->put($photo->path, 'existing file');
+
+    $list = '/api/v1/admin/services?business_id='.$business->id;
+    $this->getJson($list)->assertOk()
+        ->assertJsonPath('data.items.0.business_id', $business->id)
+        ->assertJsonPath('data.items.0.photos.0.id', $photo->id);
+    $this->deleteJson('/api/v1/admin/services/'.$service->id)->assertOk();
+
+    $this->assertSoftDeleted($service);
+    $this->assertModelExists($photo);
+    $this->assertModelExists($price);
+    Storage::disk('public')->assertExists($photo->path);
+    $this->getJson($list)->assertOk()->assertJsonCount(0, 'data.items');
 });
 
 it('includes current service prices in admin service lists and updates', function (): void {

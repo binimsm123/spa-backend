@@ -28,6 +28,26 @@ class AdminUserController extends Controller
         return $this->userList($request, 'admins');
     }
 
+    public function destroyAdmin(Request $request, User $user, AuthService $auth): JsonResponse
+    {
+        $actor = $request->user();
+        abort_if($actor->is($user), 409, 'You cannot delete your own admin account.');
+
+        DB::transaction(function () use ($actor, $user, $auth): void {
+            $admins = User::role('superadmin')->orderBy('id')->lockForUpdate()->get();
+            $target = $admins->find($user->getKey());
+            abort_unless($target, 404);
+            abort_unless($admins->contains(fn (User $admin) => ! $admin->is($target) && $admin->is_active), 409, 'At least one active platform admin must remain.');
+
+            $auth->revokeAllSessions($target);
+            $target->delete();
+
+            AuditLogger::record($actor, 'user.deleted', 'user', $target->getKey());
+        }, 3);
+
+        return $this->success(null, 'Admin user deleted.');
+    }
+
     public function customers(Request $request): JsonResponse
     {
         return $this->userList($request, 'customer');

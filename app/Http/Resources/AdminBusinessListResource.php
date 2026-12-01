@@ -21,6 +21,8 @@ class AdminBusinessListResource extends BusinessResource
         return [
             ...parent::toArray($request),
             'documents_missing' => $documentsMissing,
+            'rejection_reason' => $this->is_rejected ? $this->rejection_reason : null,
+            'suspension_reason' => $this->status === 'suspended' ? $this->suspension_reason : null,
             'contact_email' => $owner?->email,
             'contact_number' => filled($this->phone_number) ? $this->phone_number : $owner?->mobile,
         ];

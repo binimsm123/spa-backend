@@ -123,6 +123,8 @@ class CheckoutController extends Controller
         }
 
         $review = DB::transaction(function () use ($request, $booking): Review {
+            $business = $booking->business()->lockForUpdate()->firstOrFail();
+
             /** @var Review $review */
             $review = Review::query()->create([
                 'booking_id' => $booking->getKey(),
@@ -134,17 +136,7 @@ class CheckoutController extends Controller
                 'comments' => $request->validated('comments'),
             ]);
 
-            // Update the business read-model rating.
-            $agg = Review::query()
-                ->where('business_id', $booking->business_id)
-                ->where('is_hidden', false)
-                ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as total')
-                ->first();
-
-            $booking->business->forceFill([
-                'rating_average' => round((float) $agg->avg_rating, 2),
-                'rating_count' => (int) $agg->total,
-            ])->save();
+            Review::updateBusinessRating($business);
 
             return $review;
         });

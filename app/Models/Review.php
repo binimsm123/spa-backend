@@ -31,6 +31,20 @@ class Review extends Model
         ];
     }
 
+    public static function updateBusinessRating(Business $business): void
+    {
+        $rating = static::query()
+            ->where('business_id', $business->getKey())
+            ->where('is_hidden', false)
+            ->selectRaw('AVG(rating) as avg_rating, COUNT(*) as total')
+            ->first();
+
+        $business->forceFill([
+            'rating_average' => round((float) $rating->avg_rating, 2),
+            'rating_count' => (int) $rating->total,
+        ])->save();
+    }
+
     public function booking(): BelongsTo
     {
         return $this->belongsTo(Booking::class);

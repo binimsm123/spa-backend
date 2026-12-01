@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\AdminCatalogServiceResource;
 use App\Http\Resources\CategoryResource;
 use App\Http\Resources\ServiceResource;
 use App\Models\Category;
@@ -11,6 +12,7 @@ use App\Support\ApiResponse;
 use App\Support\AuditLogger;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class AdminCatalogController extends Controller
@@ -62,16 +64,17 @@ class AdminCatalogController extends Controller
         $perPage = min(100, max(1, (int) $request->query('per_page', 20)));
 
         $query = Service::query()
-            ->with(['business', 'category', 'currentPrices'])
+            ->with(['business', 'category', 'currentPrices', 'photos'])
             ->when($request->query('q'), function ($q, $search): void {
                 $like = '%'.strtolower($search).'%';
                 $q->where(fn ($w) => $w->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(search_name) LIKE ?', [$like]));
             })
             ->when($request->query('business_id'), fn ($q, $id) => $q->where('business_id', $id))
+            ->when($request->query('category_id'), fn ($q, $id) => $q->where('category_id', $id))
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
             ->orderByDesc('created_at');
 
-        return $this->paginated(ServiceResource::collection($query->paginate($perPage)));
+        return $this->paginated(AdminCatalogServiceResource::collection($query->paginate($perPage)));
     }
 
     public function updateService(Request $request, Service $service): JsonResponse
@@ -89,5 +92,16 @@ class AdminCatalogController extends Controller
         AuditLogger::record($request->user(), 'service.updated', 'service', $service->getKey(), $before, $service->only(['is_bookable', 'status', 'max_people', 'required_staff_count']));
 
         return $this->resource(ServiceResource::make($service->refresh()->load('currentPrices')), 'Service updated.');
+    }
+
+    public function destroyService(Request $request, Service $service): JsonResponse
+    {
+        DB::transaction(function () use ($request, $service): void {
+            $record = Service::query()->lockForUpdate()->findOrFail($service->getKey());
+            $record->delete();
+            AuditLogger::record($request->user(), 'service.deleted', 'service', $record->getKey());
+        }, 3);
+
+        return $this->success(null, 'Service deleted.');
     }
 }

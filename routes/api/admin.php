@@ -22,6 +22,7 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
     // Users
     Route::middleware('permission:admin.users.manage')->group(function (): void {
         Route::get('admin-users', [AdminUserController::class, 'admins']);
+        Route::delete('admin-users/{user}', [AdminUserController::class, 'destroyAdmin'])->whereUlid('user');
         Route::get('customers', [AdminUserController::class, 'customers']);
         Route::get('users', [AdminUserController::class, 'index']);
         Route::get('users/{user}', [AdminUserController::class, 'show'])->whereUlid('user');
@@ -44,6 +45,7 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
 
     // Catalog
     Route::middleware('permission:admin.catalog.manage')->group(function (): void {
+        Route::get('catalog/businesses', [AdminBookingController::class, 'businesses']);
         Route::get('categories', [AdminCatalogController::class, 'categories']);
         Route::post('categories', [AdminCatalogController::class, 'storeCategory']);
         Route::patch('categories/{category}', [AdminCatalogController::class, 'updateCategory'])->whereUlid('category');
@@ -52,6 +54,7 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::patch('businesses/{business}/services/{service}', [BusinessServiceController::class, 'update'])->whereUlid('business')->whereUlid('service')->name('admin.businesses.services.update');
         Route::get('services', [AdminCatalogController::class, 'services']);
         Route::patch('services/{service}', [AdminCatalogController::class, 'updateService'])->whereUlid('service');
+        Route::delete('services/{service}', [AdminCatalogController::class, 'destroyService'])->whereUlid('service');
     });
 
     // Bookings

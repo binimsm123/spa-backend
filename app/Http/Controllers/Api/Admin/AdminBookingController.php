@@ -137,6 +137,7 @@ class AdminBookingController extends Controller
         $booking->load(['items', 'user', 'business', 'payments', 'assignedStaff', 'assignedStaffMembers', 'statusHistory.changedBy', 'review', 'offerRedemption']);
 
         $data = BookingResource::make($booking)->resolve();
+        $data['payment_gateway'] = $booking->payments->firstWhere('purpose', 'booking')?->gateway?->value;
         $data['status_history'] = $booking->statusHistory->map(fn ($h) => [
             'old_status' => $h->old_status,
             'new_status' => $h->new_status,
