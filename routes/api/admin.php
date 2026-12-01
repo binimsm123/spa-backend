@@ -38,6 +38,10 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::post('businesses', [AdminBusinessController::class, 'store']);
         Route::get('businesses/{business}', [AdminBusinessController::class, 'show'])->whereUlid('business');
         Route::patch('businesses/{business}', [AdminBusinessController::class, 'update'])->whereUlid('business');
+        Route::put('businesses/{business}/hours', [AdminBusinessController::class, 'updateHours'])->whereUlid('business');
+        Route::post('businesses/{business}/closures', [AdminBusinessController::class, 'addClosure'])->whereUlid('business');
+        Route::patch('businesses/{business}/closures/{closure}', [AdminBusinessController::class, 'updateClosure'])->whereUlid('business')->whereUlid('closure')->scopeBindings();
+        Route::delete('businesses/{business}/closures/{closure}', [AdminBusinessController::class, 'removeClosure'])->whereUlid('business')->whereUlid('closure')->scopeBindings();
         Route::get('businesses/{business}/onboarding/documents/{document}', [BusinessOnboardingController::class, 'document'])->whereUlid('business')->name('admin.businesses.onboarding.document');
         Route::get('businesses/{business}/documents/{document}', [AdminBusinessController::class, 'document'])->whereUlid('business')->name('admin.businesses.documents.show');
         Route::patch('businesses/{business}/state', [AdminBusinessController::class, 'changeState'])->whereUlid('business');

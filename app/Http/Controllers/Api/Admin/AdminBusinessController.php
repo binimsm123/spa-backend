@@ -11,6 +11,7 @@ use App\Http\Resources\AdminBusinessListResource;
 use App\Http\Resources\BusinessResource;
 use App\Models\AuditLog;
 use App\Models\Business;
+use App\Models\BusinessClosure;
 use App\Models\BusinessOnboarding;
 use App\Models\User;
 use App\Services\BusinessOnboardingService;
@@ -179,6 +180,51 @@ class AdminBusinessController extends Controller
         );
 
         return $this->resource(BusinessResource::make($updated), 'Business updated.');
+    }
+
+    public function updateHours(Request $request, Business $business, BusinessService $businesses): JsonResponse
+    {
+        $data = $request->validate([
+            'hours' => ['required', 'array', 'size:7'],
+            'hours.*.weekday' => ['required', 'integer', 'between:0,6', 'distinct'],
+            'hours.*.is_closed' => ['required', 'boolean'],
+            'hours.*.opens_at' => ['required_if:hours.*.is_closed,false,0', 'nullable', 'date_format:H:i'],
+            'hours.*.closes_at' => ['required_if:hours.*.is_closed,false,0', 'nullable', 'date_format:H:i', 'after:hours.*.opens_at'],
+        ]);
+
+        $businesses->updateHours($business, $data['hours']);
+
+        return $this->success(null, 'Opening hours updated.');
+    }
+
+    public function addClosure(Request $request, Business $business, BusinessService $businesses): JsonResponse
+    {
+        $businesses->addClosures($business, [$this->validateClosure($request)]);
+
+        return $this->success(null, 'Closure added.');
+    }
+
+    public function updateClosure(Request $request, Business $business, BusinessClosure $closure): JsonResponse
+    {
+        $closure->update($this->validateClosure($request));
+
+        return $this->success(null, 'Closure updated.');
+    }
+
+    public function removeClosure(Business $business, BusinessClosure $closure, BusinessService $businesses): JsonResponse
+    {
+        $businesses->deleteClosure($closure);
+
+        return $this->success(null, 'Closure removed.');
+    }
+
+    private function validateClosure(Request $request): array
+    {
+        return $request->validate([
+            'starts_on' => ['required', 'date_format:Y-m-d'],
+            'ends_on' => ['required', 'date_format:Y-m-d', 'after_or_equal:starts_on'],
+            'reason' => ['nullable', 'string', 'max:255'],
+        ]);
     }
 
     private function kycSummary(Business $business, ?User $owner): array
