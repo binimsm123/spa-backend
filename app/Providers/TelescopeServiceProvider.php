@@ -36,6 +36,10 @@ class TelescopeServiceProvider extends TelescopeApplicationServiceProvider
      */
     protected function hideSensitiveRequestDetails(): void
     {
+        Telescope::hideRequestParameters(['fcm_token', 'previous_fcm_token', 'message.token', 'assertion']);
+        Telescope::hideRequestHeaders(['authorization']);
+        Telescope::hideResponseParameters(['access_token']);
+
         if ($this->app->environment('local')) {
             return;
         }

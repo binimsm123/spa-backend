@@ -2,10 +2,13 @@
 
 use App\Models\AuditLog;
 use App\Models\Booking;
+use App\Models\Business;
 use App\Models\Offer;
 use App\Models\Review;
 use App\Models\RewardConfiguration;
+use App\Models\User;
 use App\Support\AuditLogger;
+use App\Support\BusinessOwnerIdentity;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 
@@ -34,6 +37,125 @@ it('lets admins update business details and upload KYC documents', function (): 
     expect(AuditLog::query()->where('action', 'business.updated')->exists())->toBeTrue();
 });
 
+it('creates a business with private owner images and updates its hero image after verification', function (): void {
+    Storage::fake('local');
+    Storage::fake('public');
+    actingAsSuperadmin();
+    $owner = User::factory()->create(['is_active' => true]);
+    $owner->forceFill(['kyc_document' => ['pan' => 'user-kyc/existing-pan.pdf']])->save();
+
+    $uploads = [];
+    foreach (Business::KYC_DOCUMENT_TYPES as $type) {
+        $uploads[$type] = UploadedFile::fake()->create($type.'.pdf', 10, 'application/pdf');
+    }
+    foreach (array_keys(BusinessOwnerIdentity::DOCUMENT_TYPES) as $type) {
+        $uploads[$type] = UploadedFile::fake()->image($type.'.png');
+    }
+
+    $response = $this->post('/api/v1/admin/businesses', [
+        'name' => 'New Business',
+        'owner_mobile' => $owner->mobile,
+        'phone_number' => '+9779800000000',
+        'locations' => [[
+            'address' => 'Test Street',
+            'city' => 'Kathmandu',
+            'latitude' => 27.7,
+            'longitude' => 85.3,
+            'service_availability' => 'on_site',
+        ]],
+        'hero_image' => UploadedFile::fake()->image('hero.jpg'),
+        ...$uploads,
+    ], ['Accept' => 'application/json'])->assertCreated()
+        ->assertJsonPath('data.status', 'pending')
+        ->assertJsonCount(7, 'data.kyc.documents')
+        ->assertJsonMissingPath('data.kyc_documents');
+
+    $business = Business::query()->findOrFail($response->json('data.id'));
+    $heroPath = $business->hero_image_path;
+    Storage::disk('public')->assertExists($heroPath);
+    $this->assertDatabaseHas('business_users', [
+        'business_id' => $business->id,
+        'user_id' => $owner->id,
+        'role' => 'owner',
+    ]);
+
+    $endpoint = '/api/v1/admin/businesses/'.$business->id;
+    expect($owner->refresh()->kyc_document['pan'])->toBe('user-kyc/existing-pan.pdf');
+    expect($business->kyc_documents)->toHaveCount(4);
+    $this->getJson($endpoint)->assertOk()
+        ->assertJsonPath('data.can_upload_owner_identity', true)
+        ->assertJsonCount(7, 'data.kyc.documents');
+    foreach (BusinessOwnerIdentity::DOCUMENT_TYPES as $type => $key) {
+        $path = $owner->kyc_document[$key];
+        Storage::disk('local')->assertExists($path);
+        Storage::disk('public')->assertMissing($path);
+        $this->get($endpoint.'/documents/'.$type)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+    }
+
+    $replace = fn (array $files) => $this->post($endpoint, ['_method' => 'PATCH', ...$files], ['Accept' => 'application/json']);
+    $oldFront = $owner->kyc_document['citizenship_front'];
+    $replace(['owner_identity_front' => UploadedFile::fake()->image('front-replacement.png')])->assertOk();
+    Storage::disk('local')->assertMissing($oldFront);
+    Storage::disk('local')->assertExists($owner->refresh()->kyc_document['citizenship_front']);
+    expect($owner->kyc_document['pan'])->toBe('user-kyc/existing-pan.pdf');
+
+    $business->forceFill(['is_verified' => true])->save();
+    $replace(['nid_front' => UploadedFile::fake()->image('nid.png')])->assertUnprocessable();
+    $replace(['hero_image' => UploadedFile::fake()->image('replacement.jpg')])->assertOk();
+    Storage::disk('public')->assertExists($business->refresh()->hero_image_path);
+    Storage::disk('public')->assertMissing($heroPath);
+});
+
+it('lists the owner email and prefers the business phone number', function (): void {
+    actingAsSuperadmin();
+    [$business] = createBusinessWithService();
+    $owner = User::factory()->create();
+    $business->members()->attach($owner->id, ['role' => 'owner', 'is_active' => true]);
+    $business->update(['phone_number' => '+9779800000000']);
+
+    $this->getJson('/api/v1/admin/businesses')->assertOk()
+        ->assertJsonPath('data.items.0.contact_email', $owner->email)
+        ->assertJsonPath('data.items.0.contact_number', '+9779800000000');
+
+    $business->update(['phone_number' => null]);
+    $this->getJson('/api/v1/admin/businesses')->assertOk()
+        ->assertJsonPath('data.items.0.contact_number', $owner->mobile);
+});
+
+it('flags listed businesses when any of the eight uploads is missing', function (): void {
+    actingAsSuperadmin();
+    [$business] = createBusinessWithService();
+    $owner = User::factory()->create();
+    $business->members()->attach($owner->id, ['role' => 'owner', 'is_active' => true]);
+    $businessDocuments = array_fill_keys(Business::KYC_DOCUMENT_TYPES, 'business-kyc/document.pdf');
+    $ownerDocuments = array_fill_keys(array_values(BusinessOwnerIdentity::DOCUMENT_TYPES), 'user-kyc/document.png');
+    $heroPath = 'business-images/hero.png';
+
+    $business->forceFill(['is_verified' => false])->save();
+    $business->forceFill(['kyc_documents' => $businessDocuments, 'hero_image_path' => $heroPath])->save();
+    $owner->forceFill(['kyc_document' => $ownerDocuments])->save();
+
+    $list = fn () => $this->getJson('/api/v1/admin/businesses')->assertOk();
+    $list()->assertJsonPath('data.items.0.documents_missing', false)
+        ->assertJsonMissingPath('data.items.0.kyc_documents')
+        ->assertJsonMissingPath('data.items.0.active_owners');
+
+    $business->forceFill(['hero_image_path' => null])->save();
+    $list()->assertJsonPath('data.items.0.documents_missing', true);
+    $business->forceFill(['hero_image_path' => $heroPath])->save();
+
+    foreach (array_keys($businessDocuments) as $key) {
+        $business->forceFill(['kyc_documents' => array_diff_key($businessDocuments, [$key => true])])->save();
+        $list()->assertJsonPath('data.items.0.documents_missing', true);
+    }
+    $business->forceFill(['kyc_documents' => $businessDocuments])->save();
+
+    foreach (array_keys($ownerDocuments) as $key) {
+        $owner->forceFill(['kyc_document' => array_diff_key($ownerDocuments, [$key => true])])->save();
+        $list()->assertJsonPath('data.items.0.documents_missing', true);
+    }
+});
+
 it('blocks non-admin users from admin routes', function (): void {
     [$customer] = actingAsCustomer();
 
@@ -55,6 +177,19 @@ it('shows platform overview to a superadmin', function (): void {
         ->assertOk()
         ->assertJsonPath('success', true)
         ->assertJsonStructure(['data' => ['businesses', 'customers', 'bookings', 'payments', 'offers', 'rewards']]);
+});
+
+it('lists only platform admins in the admin user directory', function (): void {
+    $admin = actingAsSuperadmin();
+    foreach (['owner', 'manager', 'staff', 'customer'] as $role) {
+        User::factory()->create()->assignRole($role);
+    }
+    User::factory()->create();
+
+    $this->getJson('/api/v1/admin/admin-users')
+        ->assertOk()
+        ->assertJsonCount(1, 'data.items')
+        ->assertJsonPath('data.items.0.id', $admin->getKey());
 });
 
 it('lists users and disables an account with audit trail', function (): void {
@@ -219,4 +354,27 @@ it('includes current service prices in admin service lists and updates', functio
         ->assertJsonPath('data.service_prices.0.duration', '01:00')
         ->assertJsonMissingPath('data.duration_minutes');
     $this->assertDatabaseHas('services', ['id' => $service->getKey(), 'is_bookable' => false]);
+});
+
+it('lets admins replace a customer photo without updating other profile fields', function (): void {
+    Storage::fake('public');
+    [$customer] = actingAsCustomer();
+    $admin = actingAsSuperadmin();
+    $url = "/api/v1/admin/customers/{$customer->getKey()}/avatar";
+    $name = $customer->display_name;
+
+    $this->actingAs($customer, 'sanctum')->putJson($url)->assertForbidden();
+    $this->actingAs($admin, 'sanctum')->putJson($url)->assertUnprocessable();
+
+    $response = $this->post($url, [
+        '_method' => 'PUT',
+        'avatar' => UploadedFile::fake()->image('profile.png'),
+        'display_name' => 'Ignored name',
+    ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('data.display_name', $name);
+
+    $customer->refresh();
+    Storage::disk('public')->assertExists($customer->image);
+    $response->assertJsonPath('data.avatar_url', url('storage/'.$customer->image));
+    $this->getJson("/api/v1/admin/users/{$customer->getKey()}")->assertOk()
+        ->assertJsonPath('data.avatar_url', url('storage/'.$customer->image));
 });

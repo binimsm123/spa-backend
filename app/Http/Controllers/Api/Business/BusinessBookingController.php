@@ -14,6 +14,7 @@ use App\Models\Booking;
 use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Services\BookingService;
+use App\Services\ExpiredBookingVisibility;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -33,10 +34,17 @@ class BusinessBookingController extends Controller
         $filters = $request->validate(['status' => ['nullable', Rule::enum(BookingRequestStatus::class)]]);
         $perPage = min(100, max(1, (int) $request->query('per_page', 20)));
 
-        $query = BookingRequest::query()
+        $query = ExpiredBookingVisibility::filter(BookingRequest::query(), $request)
             ->where('business_id', $business->getKey())
             ->with(['service', 'servicePrice', 'user', 'booking'])
-            ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('status', $status))
+            ->when(
+                $request->filled('status') && $filters['status'] !== BookingRequestStatus::Expired->value && ! $request->boolean('hidden'),
+                fn ($q) => $q->where('status', $filters['status']),
+            )
+            ->when(
+                ($filters['status'] ?? null) === BookingRequestStatus::Pending->value && ! $request->boolean('hidden'),
+                fn ($q) => $q->where('requested_date', '>=', today()->toDateString())->where('expires_at', '>=', now()),
+            )
             ->orderByDesc('created_at');
 
         return $this->paginated(BookingRequestResource::collection($query->paginate($perPage)));
@@ -80,7 +88,7 @@ class BusinessBookingController extends Controller
 
         $perPage = min(100, max(1, (int) $request->query('per_page', 20)));
 
-        $query = Booking::query()
+        $query = ExpiredBookingVisibility::filter(Booking::query(), $request)
             ->where('business_id', $business->getKey())
             ->with(['items', 'user', 'business.locations', 'payments', 'assignedStaff', 'assignedStaffMembers'])
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
@@ -107,6 +115,22 @@ class BusinessBookingController extends Controller
         $updated = $service->transitionStatus($booking, $status, $request->user(), $request->validated('note'));
 
         return $this->resource(BookingResource::make($updated->load(['items', 'user'])), 'Booking updated.');
+    }
+
+    public function updateVisibility(Request $request, Business $business, Booking $booking): JsonResponse
+    {
+        $this->assertMember($request, $business, ['owner', 'manager']);
+        abort_unless($booking->business_id === $business->getKey(), 404);
+
+        return $this->success(ExpiredBookingVisibility::update($request, $booking));
+    }
+
+    public function updateRequestVisibility(Request $request, Business $business, BookingRequest $bookingRequest): JsonResponse
+    {
+        $this->assertMember($request, $business, ['owner', 'manager']);
+        abort_unless($bookingRequest->business_id === $business->getKey(), 404);
+
+        return $this->success(ExpiredBookingVisibility::update($request, $bookingRequest));
     }
 
     private function assertMember(Request $request, Business $business, ?array $roles = null): void

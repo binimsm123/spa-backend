@@ -195,3 +195,36 @@ function registerVerifyFlow(): Closure
         $this->assertDatabaseHas('users', ['id' => $complete->json('data.user.id'), 'mobile' => $mobile]);
     };
 }
+
+it('blocks sign-in and revokes existing sessions when an admin disables a customer', function (): void {
+    [$customer, $tokens] = registerCustomer();
+    $customer->update(['email' => 'disabled-customer@example.test']);
+    $admin = actingAsSuperadmin();
+    $statusUrl = "/api/v1/admin/users/{$customer->id}/status";
+
+    $this->actingAs($admin, 'sanctum')->patchJson($statusUrl, [
+        'is_active' => false,
+        'reason' => 'Account disabled by support',
+    ])->assertOk()->assertJsonPath('data.is_active', false);
+
+    expect($customer->tokens()->exists())->toBeFalse()
+        ->and($customer->refreshTokens()->whereNull('revoked_at')->exists())->toBeFalse();
+
+    foreach (['email' => $customer->email, 'mobile_number' => $customer->mobile] as $field => $identifier) {
+        $this->postJson('/api/v1/auth/login', [
+            $field => $identifier,
+            'password' => 'Customer#1',
+        ])->assertForbidden()->assertJsonPath('code', 'ACCOUNT_DISABLED');
+    }
+
+    $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $tokens['refresh_token']])
+        ->assertUnauthorized();
+
+    $this->patchJson($statusUrl, ['is_active' => true])->assertOk();
+    $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $tokens['refresh_token']])
+        ->assertUnauthorized();
+    $this->postJson('/api/v1/auth/login', [
+        'mobile_number' => $customer->mobile,
+        'password' => 'Customer#1',
+    ])->assertOk()->assertJsonPath('data.user.id', $customer->id);
+});

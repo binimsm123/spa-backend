@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\HomeController;
 use App\Http\Controllers\Api\MeController;
 use App\Http\Controllers\Api\NotificationController;
 use App\Http\Controllers\Api\OfferController;
+use App\Http\Controllers\Api\PushDeviceController;
 use App\Http\Controllers\Api\ReferralController;
 use App\Support\ApiException;
 use Illuminate\Support\Facades\Route;
@@ -65,6 +66,8 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function (): void {
     Route::get('referrals/me/rewards', [ReferralController::class, 'rewards']);
 
     // Notifications
+    Route::put('users/me/push-device', [PushDeviceController::class, 'store']);
+    Route::delete('users/me/push-device', [PushDeviceController::class, 'destroy']);
     Route::get('notifications', [NotificationController::class, 'index']);
     Route::patch('notifications/{notification}/read', [NotificationController::class, 'markRead'])->whereUlid('notification');
     Route::get('notifications/unread-count', [NotificationController::class, 'unreadCount']);

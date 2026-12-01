@@ -4,12 +4,15 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\RoleAssignmentRequest;
+use App\Http\Requests\Profile\UpdateProfileRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Support\AuditLogger;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class AdminUserController extends Controller
 {
@@ -46,7 +49,7 @@ class AdminUserController extends Controller
 
         $query = User::query()->with('roles')
             ->when($group === 'customer', fn ($q) => $q->whereHas('roles', fn ($r) => $r->where('name', 'customer')))
-            ->when($group === 'admins', fn ($q) => $q->whereHas('roles', fn ($r) => $r->whereIn('name', ['superadmin', 'owner', 'manager', 'staff'])))
+            ->when($group === 'admins', fn ($q) => $q->whereHas('roles', fn ($r) => $r->where('name', 'superadmin')))
             ->when(isset($filters['q']), function ($q) use ($filters): void {
                 $like = '%'.strtolower($filters['q']).'%';
                 $q->where(fn ($w) => $w->whereRaw('LOWER(display_name) LIKE ?', [$like])
@@ -81,27 +84,51 @@ class AdminUserController extends Controller
         return $this->success($data);
     }
 
-    public function setEnabled(Request $request, User $user): JsonResponse
+    public function updateCustomerAvatar(Request $request, User $user): JsonResponse
+    {
+        abort_unless($user->hasRole('customer'), 404);
+
+        $data = $request->validate(['avatar' => ['required', ...UpdateProfileRequest::AVATAR_RULES]]);
+        $before = $user->only('image');
+        $path = $data['avatar']->store('avatars', 'public');
+        abort_if($path === false, 500, 'Could not store the customer photo.');
+
+        $user->update(['image' => $path]);
+        AuditLogger::record($request->user(), 'user.avatar_updated', 'user', $user->getKey(), $before, $user->only('image'));
+
+        return $this->resource(UserResource::make($user), 'Customer photo updated.');
+    }
+
+    public function setEnabled(Request $request, User $user, AuthService $auth): JsonResponse
     {
         $data = $request->validate([
             'is_active' => ['required', 'boolean'],
             'reason' => ['required_if:is_active,false', 'nullable', 'string', 'max:500'],
         ]);
 
-        $before = $user->only('is_active');
-        $user->forceFill(['is_active' => (bool) $data['is_active']])->save();
+        $user = DB::transaction(function () use ($request, $user, $data, $auth): User {
+            $lockedUser = User::query()->lockForUpdate()->findOrFail($user->getKey());
+            $before = $lockedUser->only('is_active');
+            $lockedUser->forceFill(['is_active' => (bool) $data['is_active']])->save();
 
-        AuditLogger::record(
-            $request->user(),
-            'user.'.($data['is_active'] ? 'enabled' : 'disabled'),
-            'user',
-            $user->getKey(),
-            $before,
-            ['is_active' => $user->is_active],
-            $data['reason'] ?? null,
-        );
+            if (! $lockedUser->is_active) {
+                $auth->revokeAllSessions($lockedUser);
+            }
 
-        return $this->resource(UserResource::make($user->refresh()), 'Account updated.');
+            AuditLogger::record(
+                $request->user(),
+                'user.'.($lockedUser->is_active ? 'enabled' : 'disabled'),
+                'user',
+                $lockedUser->getKey(),
+                $before,
+                $lockedUser->only('is_active'),
+                $data['reason'] ?? null,
+            );
+
+            return $lockedUser;
+        }, 3);
+
+        return $this->resource(UserResource::make($user), 'Account updated.');
     }
 
     public function setRoles(RoleAssignmentRequest $request, User $user): JsonResponse

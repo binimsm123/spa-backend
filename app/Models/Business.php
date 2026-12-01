@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\BusinessUserRole;
 use App\Models\Concerns\HasUlid;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -127,6 +128,13 @@ class Business extends Model
     public function reviews(): HasMany
     {
         return $this->hasMany(Review::class);
+    }
+
+    public function activeOwners(): BelongsToMany
+    {
+        return $this->members()
+            ->wherePivot('role', BusinessUserRole::Owner->value)
+            ->wherePivot('is_active', true);
     }
 
     public function members(): BelongsToMany

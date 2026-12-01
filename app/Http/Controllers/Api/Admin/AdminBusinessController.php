@@ -5,18 +5,24 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Enums\BookingRequestStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\BusinessStateRequest;
-use App\Http\Requests\Business\UpsertBusinessRequest;
+use App\Http\Requests\Admin\CreateBusinessRequest;
+use App\Http\Requests\Admin\UpdateBusinessRequest;
+use App\Http\Resources\AdminBusinessListResource;
 use App\Http\Resources\BusinessResource;
 use App\Models\AuditLog;
 use App\Models\Business;
 use App\Models\BusinessOnboarding;
+use App\Models\User;
 use App\Services\BusinessOnboardingService;
 use App\Services\BusinessService;
 use App\Support\ApiResponse;
 use App\Support\AuditLogger;
+use App\Support\BusinessOwnerIdentity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AdminBusinessController extends Controller
@@ -25,10 +31,13 @@ class AdminBusinessController extends Controller
 
     public function document(Business $business, string $document): StreamedResponse
     {
-        $path = in_array($document, Business::KYC_DOCUMENT_TYPES, true) ? ($business->kyc_documents[$document] ?? null) : null;
+        $ownerKey = BusinessOwnerIdentity::DOCUMENT_TYPES[$document] ?? null;
+        $path = $ownerKey === null
+            ? (in_array($document, Business::KYC_DOCUMENT_TYPES, true) ? ($business->kyc_documents[$document] ?? null) : null)
+            : (BusinessOwnerIdentity::owner($business)?->kyc_document[$ownerKey] ?? null);
         abort_unless($path && Storage::disk('local')->exists($path), 404);
 
-        return Storage::disk('local')->response($path, $document.'.'.pathinfo($path, PATHINFO_EXTENSION), ['Cache-Control' => 'private, no-store']);
+        return Storage::disk('local')->response($path, $document.'.'.pathinfo($path, PATHINFO_EXTENSION), ['Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
     }
 
     public function index(Request $request): JsonResponse
@@ -56,10 +65,10 @@ class AdminBusinessController extends Controller
         $rejectionBindings = ['pending', ...$onboardingStatus->getBindings(), 'rejected', ...$latestReview->getBindings(), 'business.reject'];
         $status = $filters['status'] ?? null;
 
-        $query = Business::query()->select('businesses.*')->with(['locations', 'categories'])
+        $query = Business::query()->select('businesses.*')->with(['locations', 'categories', 'activeOwners:users.id,users.kyc_document,users.email,users.mobile'])
             ->selectRaw("case when {$rejected} then 1 else 0 end as is_rejected", $rejectionBindings)
             ->when($request->user()->can('admin.bookings.manage'), fn ($q) => $q->withCount([
-                'bookingRequests as pending_booking_requests_count' => fn ($requests) => $requests->where('status', BookingRequestStatus::Pending->value),
+                'bookingRequests as pending_booking_requests_count' => fn ($requests) => $requests->where('status', BookingRequestStatus::Pending->value)->scheduledAfterToday(),
             ]))
             ->when($filters['q'] ?? null, function ($q, $search): void {
                 $like = '%'.strtolower($search).'%';
@@ -79,15 +88,51 @@ class AdminBusinessController extends Controller
             ->when(isset($filters['signup_from']), fn ($q) => $q->where('signup_from', $filters['signup_from']))
             ->orderByDesc('created_at');
 
-        return $this->paginated(BusinessResource::collection($query->paginate($perPage)));
+        return $this->paginated(AdminBusinessListResource::collection($query->paginate($perPage)));
+    }
+
+    public function store(CreateBusinessRequest $request, BusinessService $businesses): JsonResponse
+    {
+        $data = $request->validated();
+        $owner = User::query()->where('mobile', Arr::pull($data, 'owner_mobile'))
+            ->where('is_active', true)->first();
+
+        if (! $owner) {
+            throw ValidationException::withMessages([
+                'owner_mobile' => 'Enter the mobile number of an active user account.',
+            ]);
+        }
+
+        $ownerDocuments = BusinessOwnerIdentity::pullUploads($data);
+        if ($ownerDocuments !== []) {
+            $data['personal_kyc_document'] = $ownerDocuments;
+        }
+
+        $business = $businesses->register($owner, $data);
+
+        AuditLogger::record($request->user(), 'business.created', 'business', $business->getKey());
+
+        return $this->created([
+            ...BusinessResource::make($business)->resolve(),
+            'kyc' => $this->kycSummary($business, $owner->refresh()),
+        ], 'Business created.');
     }
 
     public function show(Request $request, Business $business): JsonResponse
     {
-        $business->load(['locations', 'categories', 'hours', 'closures', 'services.category', 'services.currentPrices', 'members']);
+        $business->load([
+            'locations', 'categories', 'hours', 'closures', 'services.category', 'services.currentPrices', 'services.photos', 'members',
+            'services.staffMemberships' => fn ($memberships) => $memberships
+                ->where('business_users.business_id', $business->getKey())
+                ->where('business_users.is_active', true)
+                ->withWhereHas('user', fn ($users) => $users->where('users.is_active', true)),
+        ]);
 
         $data = BusinessResource::make($business)->resolve();
-        $data['kyc'] = $business->kycSummary('admin.businesses.documents.show');
+        $data['can_manage_services'] = $request->user()->can('admin.catalog.manage');
+        $owner = BusinessOwnerIdentity::owner($business);
+        $data['can_upload_owner_identity'] = $owner !== null;
+        $data['kyc'] = $this->kycSummary($business, $owner);
         $application = BusinessOnboarding::where('business_id', $business->id)->first();
         if ($application) {
             $data['onboarding'] = $application->summary();
@@ -107,10 +152,12 @@ class AdminBusinessController extends Controller
         return $this->success($data);
     }
 
-    public function update(UpsertBusinessRequest $request, Business $business, BusinessService $businesses): JsonResponse
+    public function update(UpdateBusinessRequest $request, Business $business, BusinessService $businesses): JsonResponse
     {
         $before = $business->only(['name', 'about', 'phone_number', 'status', 'is_verified', 'is_online']);
-        $updated = $businesses->update($business, $request->validated(), adminOverride: true);
+        $data = $request->validated();
+        $ownerDocuments = BusinessOwnerIdentity::pullUploads($data);
+        $updated = $businesses->update($business, $data, adminOverride: true, ownerDocuments: $ownerDocuments);
         AuditLogger::record(
             $request->user(),
             'business.updated',
@@ -121,6 +168,21 @@ class AdminBusinessController extends Controller
         );
 
         return $this->resource(BusinessResource::make($updated), 'Business updated.');
+    }
+
+    private function kycSummary(Business $business, ?User $owner): array
+    {
+        $summary = $business->kycSummary('admin.businesses.documents.show');
+        foreach (BusinessOwnerIdentity::DOCUMENT_TYPES as $field => $key) {
+            if (isset($owner?->kyc_document[$key])) {
+                $summary['documents'][] = [
+                    'type' => $field,
+                    'view_url' => route('admin.businesses.documents.show', ['business' => $business->id, 'document' => $field]),
+                ];
+            }
+        }
+
+        return $summary;
     }
 
     public function changeState(BusinessStateRequest $request, Business $business): JsonResponse

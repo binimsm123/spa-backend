@@ -138,6 +138,9 @@ class ServiceManagement
         $photos = $service->wasRecentlyCreated ? new Collection : $service->photos()->get();
 
         if (array_key_exists('retained_photo_ids', $data) || isset($data['images'])) {
+            if ($photos->isEmpty() && $service->image_path && ! array_key_exists('retained_photo_ids', $data)) {
+                $photos->push($service->photos()->create(['path' => $service->image_path, 'position' => 0]));
+            }
             $photos = $this->syncPhotos($service, $photos, $data, $management);
             $service->image_path = $photos->first()?->path;
             $service->save();

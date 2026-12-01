@@ -15,6 +15,7 @@ class LogoutRequest extends FormRequest
     {
         return [
             'refresh_token' => ['required', 'string'],
+            'fcm_token' => ['sometimes', 'required', 'string', 'max:4096'],
         ];
     }
 }

@@ -219,12 +219,20 @@ class AuthService
      */
     public function issueTokens(User $user, string $deviceName): array
     {
-        $accessTtlMinutes = max(1, (int) config('spa.auth.access_ttl_minutes', 10080));
-        $accessToken = $user->createToken($deviceName, ['*'], now()->addMinutes($accessTtlMinutes))->plainTextToken;
+        return DB::transaction(function () use ($user, $deviceName): array {
+            $user = User::query()->lockForUpdate()->findOrFail($user->getKey());
 
-        $refreshToken = $this->createRefreshToken($user);
+            if (! $user->is_active) {
+                throw new ApiException(ErrorCode::AccountDisabled, 'This account has been deactivated.');
+            }
 
-        return ['user' => $user, 'access_token' => $accessToken, 'refresh_token' => $refreshToken, 'expires_in' => $accessTtlMinutes * 60];
+            $accessTtlMinutes = max(1, (int) config('spa.auth.access_ttl_minutes', 10080));
+            $accessToken = $user->createToken($deviceName, ['*'], now()->addMinutes($accessTtlMinutes))->plainTextToken;
+
+            $refreshToken = $this->createRefreshToken($user);
+
+            return ['user' => $user, 'access_token' => $accessToken, 'refresh_token' => $refreshToken, 'expires_in' => $accessTtlMinutes * 60];
+        }, 3);
     }
 
     public function createRefreshToken(User $user): string

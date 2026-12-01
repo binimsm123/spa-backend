@@ -30,7 +30,7 @@ class BookingRequestResource extends JsonResource
             'requested_date' => $this->requested_date?->toDateString(),
             'requested_time' => $this->requested_time?->format('H:i'),
             'timezone' => $this->timezone,
-            'status' => $this->status->value,
+            'status' => $this->isExpiredOrStale() ? 'expired' : $this->status->value,
             'rejection_reason' => $this->decline_reason,
             'expires_at' => $this->expires_at?->toIso8601String(),
             'booking_id' => $this->whenLoaded('booking', fn () => $this->booking?->getKey()),

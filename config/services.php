@@ -35,6 +35,12 @@ return [
         ],
     ],
 
+    'fcm' => [
+        'enabled' => env('FCM_ENABLED', false),
+        'project_id' => env('FCM_PROJECT_ID'),
+        'credentials' => env('GOOGLE_APPLICATION_CREDENTIALS'),
+    ],
+
     'sparrow' => [
         'endpoint' => env('SPARROW_SMS_ENDPOINT', 'https://api.sparrowsms.com/v2/sms/'),
         'token' => env('SPARROW_SMS_TOKEN'),

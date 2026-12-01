@@ -22,6 +22,14 @@ class ServiceResource extends JsonResource
             ])),
             'category' => new CategoryResource($this->whenLoaded('category')),
             'service_prices' => ServicePriceResource::collection($this->whenLoaded('currentPrices')),
+            'assigned_staff' => $this->whenLoaded('staffMemberships', fn () => $this->staffMemberships
+                ->filter(fn ($membership) => $membership->user !== null)
+                ->map(fn ($membership) => [
+                    'id' => $membership->user_id,
+                    'display_name' => $membership->user->display_name,
+                ])
+                ->sortBy('display_name')
+                ->values()),
             'max_people' => (int) $this->max_people,
             'required_staff_count' => (int) $this->required_staff_count,
             'is_bookable' => (bool) $this->is_bookable,

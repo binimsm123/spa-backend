@@ -204,3 +204,64 @@ it('preserves service write restrictions without saving uploads', function (stri
     ['inactive membership', 403, 'You do not manage this business.'],
     ['inactive business', 409, 'An active business with verified KYC is required to make changes.'],
 ]);
+
+it('lets catalog admins create and edit business services through the shared management flow', function (): void {
+    [$business, $payload] = serviceManagementFixture();
+    $url = "/api/v1/admin/businesses/{$business->id}";
+    $this->getJson("{$url}/service-categories")->assertForbidden();
+    $this->postJson("{$url}/services", $payload)->assertForbidden();
+
+    $admin = actingAsSuperadmin();
+    expect($admin->belongsToBusiness($business))->toBeFalse();
+    $this->getJson($url)->assertOk()->assertJsonPath('data.can_manage_services', true);
+    $this->getJson("{$url}/service-categories")->assertOk()->assertJsonPath('data.items.0.id', $payload['category_id']);
+
+    $payload['max_people'] = 3;
+    $payload['required_staff_count'] = 2;
+    $payload['prices'] = json_encode($payload['prices'], JSON_THROW_ON_ERROR);
+    $headers = ['Accept' => 'application/json', 'Idempotency-Key' => 'admin-create-service'];
+    $created = $this->post("{$url}/services", $payload, $headers)->assertCreated()
+        ->assertJsonPath('data.max_people', 3)
+        ->assertJsonPath('data.required_staff_count', 2)
+        ->assertJsonPath('data.service_prices.0.duration_minutes', 45)
+        ->assertJsonPath('data.service_prices.1.price_minor', 200000);
+    $id = $created->json('data.id');
+    $this->post("{$url}/services", $payload, $headers)->assertCreated()->assertJsonPath('data.id', $id);
+
+    $update = [
+        '_method' => 'PATCH',
+        'management_version' => '1',
+        'max_people' => '4',
+        'required_staff_count' => '3',
+        'prices' => json_encode([
+            ['duration' => '00:30', 'price_minor' => 80000, 'currency' => 'NPR'],
+            ['duration' => '01:00', 'price_minor' => 140000, 'currency' => 'NPR'],
+        ], JSON_THROW_ON_ERROR),
+    ];
+    $headers['Idempotency-Key'] = 'admin-update-service';
+    $this->post("{$url}/services/{$id}", $update, $headers)->assertOk()
+        ->assertJsonPath('data.max_people', 4)
+        ->assertJsonPath('data.required_staff_count', 3)
+        ->assertJsonPath('data.service_prices.0.duration_minutes', 30)
+        ->assertJsonPath('data.service_prices.1.price_minor', 140000)
+        ->assertJsonCount(1, 'data.photos');
+
+    $photoId = $created->json('data.photos.0.id');
+    $this->getJson($url)->assertOk()->assertJsonFragment(['id' => $photoId]);
+    $this->post("{$url}/services/{$id}", [
+        '_method' => 'PATCH',
+        'management_version' => '1',
+        'retained_photo_ids' => json_encode([$photoId], JSON_THROW_ON_ERROR),
+        'images' => [UploadedFile::fake()->image('extra.png')],
+    ], ['Accept' => 'application/json', 'Idempotency-Key' => 'append-service-photo'])
+        ->assertOk()->assertJsonCount(2, 'data.photos');
+    $this->post("{$url}/services/{$id}", [
+        '_method' => 'PATCH',
+        'management_version' => '1',
+        'image_path' => '',
+    ], ['Accept' => 'application/json', 'Idempotency-Key' => 'clear-service-photos'])
+        ->assertOk()->assertJsonPath('data.photos', [])->assertJsonPath('data.image_url', null);
+
+    [$otherBusiness] = createBusinessWithService();
+    $this->post("/api/v1/admin/businesses/{$otherBusiness->id}/services/{$id}", $update, $headers)->assertNotFound();
+});

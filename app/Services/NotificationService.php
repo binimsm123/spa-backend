@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\NotificationType;
+use App\Jobs\QueueNotificationPush;
 use App\Models\Notification;
 use App\Models\User;
 use Illuminate\Support\Carbon;
@@ -10,7 +11,7 @@ use Illuminate\Support\Carbon;
 class NotificationService
 {
     /**
-     * Create and (when not scheduled) deliver an in-app notification.
+     * Create an in-app notification and queue push delivery when enabled.
      */
     public function notify(User $user, NotificationType $type, string $title, ?string $body = null, array $data = [], ?Carbon $scheduledFor = null): Notification
     {
@@ -22,6 +23,12 @@ class NotificationService
             'scheduled_for' => $scheduledFor,
             'read_at' => null,
         ]);
+
+        if (config('services.fcm.enabled')) {
+            QueueNotificationPush::dispatch($notification->getKey())
+                ->delay($scheduledFor)
+                ->afterCommit();
+        }
 
         return $notification;
     }

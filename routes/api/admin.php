@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\Admin\AdminReviewController;
 use App\Http\Controllers\Api\Admin\AdminRewardController;
 use App\Http\Controllers\Api\Admin\AdminUserController;
 use App\Http\Controllers\Api\Business\BusinessOnboardingController;
+use App\Http\Controllers\Api\Business\BusinessServiceController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard.view'])->prefix('admin')->group(function (): void {
@@ -24,13 +25,16 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::get('customers', [AdminUserController::class, 'customers']);
         Route::get('users', [AdminUserController::class, 'index']);
         Route::get('users/{user}', [AdminUserController::class, 'show'])->whereUlid('user');
+        Route::put('customers/{user}/avatar', [AdminUserController::class, 'updateCustomerAvatar'])->whereUlid('user');
         Route::patch('users/{user}/status', [AdminUserController::class, 'setEnabled'])->whereUlid('user');
         Route::patch('users/{user}/roles', [AdminUserController::class, 'setRoles'])->whereUlid('user');
     });
 
     // Businesses
     Route::middleware('permission:admin.businesses.manage')->group(function (): void {
+        Route::prefix('businesses')->name('admin.businesses.staff.')->group(base_path('routes/api/staff.php'));
         Route::get('businesses', [AdminBusinessController::class, 'index']);
+        Route::post('businesses', [AdminBusinessController::class, 'store']);
         Route::get('businesses/{business}', [AdminBusinessController::class, 'show'])->whereUlid('business');
         Route::patch('businesses/{business}', [AdminBusinessController::class, 'update'])->whereUlid('business');
         Route::get('businesses/{business}/onboarding/documents/{document}', [BusinessOnboardingController::class, 'document'])->whereUlid('business')->name('admin.businesses.onboarding.document');
@@ -43,6 +47,9 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::get('categories', [AdminCatalogController::class, 'categories']);
         Route::post('categories', [AdminCatalogController::class, 'storeCategory']);
         Route::patch('categories/{category}', [AdminCatalogController::class, 'updateCategory'])->whereUlid('category');
+        Route::get('businesses/{business}/service-categories', [BusinessServiceController::class, 'categories'])->whereUlid('business')->name('admin.businesses.services.categories');
+        Route::post('businesses/{business}/services', [BusinessServiceController::class, 'store'])->whereUlid('business')->name('admin.businesses.services.store');
+        Route::patch('businesses/{business}/services/{service}', [BusinessServiceController::class, 'update'])->whereUlid('business')->whereUlid('service')->name('admin.businesses.services.update');
         Route::get('services', [AdminCatalogController::class, 'services']);
         Route::patch('services/{service}', [AdminCatalogController::class, 'updateService'])->whereUlid('service');
     });
@@ -55,6 +62,8 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::get('bookings/requests/{bookingRequest}/availability', [AdminBookingController::class, 'requestAvailability'])->whereUlid('bookingRequest');
         Route::patch('bookings/requests/{bookingRequest}', [AdminBookingController::class, 'reviewRequest'])->whereUlid('bookingRequest');
         Route::get('bookings/{booking}', [AdminBookingController::class, 'show'])->whereUlid('booking');
+        Route::patch('bookings/{booking}/visibility', [AdminBookingController::class, 'updateVisibility'])->whereUlid('booking');
+        Route::patch('bookings/requests/{bookingRequest}/visibility', [AdminBookingController::class, 'updateRequestVisibility'])->whereUlid('bookingRequest');
         Route::patch('bookings/{booking}/status', [AdminBookingController::class, 'updateStatus'])->whereUlid('booking');
         Route::patch('bookings/{booking}/staff', [AdminBookingController::class, 'reassignStaff'])->whereUlid('booking');
     });

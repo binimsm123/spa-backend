@@ -11,6 +11,7 @@ use App\Models\Booking;
 use App\Models\BookingRequest;
 use App\Models\Business;
 use App\Services\BookingService;
+use App\Services\ExpiredBookingVisibility;
 use App\Services\BookingStaffService;
 use App\Support\ApiResponse;
 use App\Support\AuditLogger;
@@ -31,7 +32,7 @@ class AdminBookingController extends Controller
     {
         $perPage = min(100, max(1, (int) $request->query('per_page', 20)));
 
-        $query = Booking::query()
+        $query = ExpiredBookingVisibility::filter(Booking::query(), $request)
             ->with(['items', 'user', 'business', 'payments', 'assignedStaff', 'assignedStaffMembers'])
             ->when($request->query('q'), function ($q, $search): void {
                 $q->where(fn ($matches) => $matches
@@ -69,20 +70,39 @@ class AdminBookingController extends Controller
         $filters = $request->validate(['status' => ['nullable', Rule::enum(BookingRequestStatus::class)]]);
         $perPage = min(100, max(1, (int) $request->query('per_page', 20)));
 
-        $query = BookingRequest::query()
+        $query = ExpiredBookingVisibility::filter(BookingRequest::query(), $request)
             ->with(['business', 'user', 'service', 'servicePrice'])
             ->when($request->query('q'), fn ($q, $search) => $q->where(fn ($matches) => $matches
                 ->whereKey($search)
                 ->orWhereHas('user', fn ($user) => $user->where('mobile', 'like', '%'.$search.'%'))
                 ->orWhereHas('business', fn ($business) => $business->where('name', 'like', '%'.$search.'%'))
                 ->orWhereHas('service', fn ($service) => $service->where('name', 'like', '%'.$search.'%'))))
-            ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('status', $status))
+            ->when(
+                $request->filled('status') && $filters['status'] !== BookingRequestStatus::Expired->value && ! $request->boolean('hidden'),
+                fn ($q) => $q->where('status', $filters['status']),
+            )
+            ->when(
+                ($filters['status'] ?? null) === BookingRequestStatus::Pending->value && ! $request->boolean('hidden'),
+                fn ($q) => $request->filled('business_id')
+                    ? $q->scheduledAfterToday()
+                    : $q->where('requested_date', '>=', today()->toDateString())->where('expires_at', '>=', now()),
+            )
             ->when($request->query('business_id'), fn ($q, $id) => $q->where('business_id', $id))
             ->when($request->query('from'), fn ($q, $from) => $q->whereDate('requested_date', '>=', $from))
             ->when($request->query('to'), fn ($q, $to) => $q->whereDate('requested_date', '<=', $to))
             ->orderByDesc('created_at');
 
         return $this->paginated(BookingRequestResource::collection($query->paginate($perPage)));
+    }
+
+    public function updateVisibility(Request $request, Booking $booking): JsonResponse
+    {
+        return $this->success(ExpiredBookingVisibility::update($request, $booking));
+    }
+
+    public function updateRequestVisibility(Request $request, BookingRequest $bookingRequest): JsonResponse
+    {
+        return $this->success(ExpiredBookingVisibility::update($request, $bookingRequest));
     }
 
     public function requestAvailability(BookingRequest $bookingRequest): JsonResponse

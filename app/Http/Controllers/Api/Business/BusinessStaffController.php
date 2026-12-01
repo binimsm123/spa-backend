@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Api\Business;
 
-use App\Enums\BusinessUserRole;
 use App\Enums\NotificationType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Business\InviteStaffRequest;
@@ -12,11 +11,13 @@ use App\Models\BusinessUser;
 use App\Models\User;
 use App\Services\NotificationService;
 use App\Support\ApiResponse;
+use App\Support\StaffAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
 
@@ -26,7 +27,7 @@ class BusinessStaffController extends Controller
 
     public function index(Request $request, Business $business): JsonResponse
     {
-        $this->assertMember($request, $business);
+        StaffAccess::authorize($request, $business);
 
         $data = $request->validate([
             'status' => ['sometimes', 'required', 'in:active,inactive'],
@@ -46,22 +47,14 @@ class BusinessStaffController extends Controller
         $members = $query
             ->withPivot('role', 'is_active')
             ->get()
-            ->map(fn (User $u) => [
-                'id' => $u->id,
-                'display_name' => $u->display_name,
-                'job_title' => $u->job_title,
-                'image' => $u->image ? url('storage/'.$u->image) : null,
-                'mobile_number' => $u->mobile,
-                'role' => $u->pivot->role,
-                'is_active' => (bool) $u->pivot->is_active,
-            ]);
+            ->map(fn (User $user) => $this->staffData($user, $user->pivot->role, (bool) $user->pivot->is_active));
 
         return $this->success(['items' => $members]);
     }
 
     public function invite(InviteStaffRequest $request, Business $business): JsonResponse
     {
-        $this->assertMember($request, $business, ['owner', 'manager']);
+        StaffAccess::authorize($request, $business, write: true);
 
         $data = $request->validated();
 
@@ -85,7 +78,7 @@ class BusinessStaffController extends Controller
                         'display_name' => $data['name'] ?? 'Staff member',
                         'job_title' => $data['job_title'] ?? null,
                         'image' => $imagePath,
-                        'password' => Hash::make($data['password'] ?? 'Staff@123'),
+                        'password' => Hash::make($data['password'] ?? Str::random(24)),
                     ]);
                     $user->assignRole('staff');
                 }
@@ -113,19 +106,12 @@ class BusinessStaffController extends Controller
             ['business_id' => $business->getKey()],
         );
 
-        return $this->success([
-            'id' => $staff->getKey(),
-            'display_name' => $staff->display_name,
-            'job_title' => $staff->job_title,
-            'image' => $staff->image ? url('storage/'.$staff->image) : null,
-            'role' => $data['role'],
-            'mobile_number' => $staff->mobile,
-        ], 'Staff member added.', 201);
+        return $this->success($this->staffData($staff, $data['role'], true), 'Staff member added.', 201);
     }
 
     public function update(UpdateStaffRequest $request, Business $business, User $user): JsonResponse
     {
-        $this->assertMember($request, $business, ['owner', 'manager']);
+        StaffAccess::authorize($request, $business, write: true);
 
         $data = $request->validated();
         $imagePath = null;
@@ -181,20 +167,15 @@ class BusinessStaffController extends Controller
             Storage::disk('public')->delete($oldImage);
         }
 
-        return $this->success([
-            'id' => $staff->getKey(),
-            'display_name' => $staff->display_name,
-            'job_title' => $staff->job_title,
-            'image' => $staff->image ? url('storage/'.$staff->image) : null,
-            'role' => $membership->role,
-            'mobile_number' => $staff->mobile,
-            'is_active' => (bool) $membership->is_active,
-        ], 'Staff member updated.');
+        return $this->success(
+            $this->staffData($staff, $membership->role, (bool) $membership->is_active),
+            'Staff member updated.',
+        );
     }
 
     public function deactivate(Request $request, Business $business, User $user): JsonResponse
     {
-        $this->assertMember($request, $business, ['owner', 'manager']);
+        StaffAccess::authorize($request, $business, write: true);
 
         BusinessUser::query()
             ->where('business_id', $business->getKey())
@@ -203,18 +184,19 @@ class BusinessStaffController extends Controller
 
         return $this->success(null, 'Staff member deactivated.');
     }
-
-    private function assertMember(Request $request, Business $business, ?array $roles = null): void
+    private function staffData(User $user, string $role, bool $active): array
     {
-        $user = $request->user();
+        $avatarUrl = $user->image ? url('storage/'.$user->image) : null;
 
-        abort_unless($user->belongsToBusiness($business), 403, 'You do not manage this business.');
-
-        if ($roles !== null && ! $user->hasBusinessRole($business, ...array_map(
-            fn (string $r) => BusinessUserRole::from($r),
-            $roles,
-        ))) {
-            abort(403, 'Your role cannot perform this action.');
-        }
+        return [
+            'id' => $user->getKey(),
+            'display_name' => $user->display_name,
+            'job_title' => $user->job_title,
+            'image' => $avatarUrl,
+            'avatar_url' => $avatarUrl,
+            'mobile_number' => $user->mobile,
+            'role' => $role,
+            'is_active' => $active,
+        ];
     }
 }

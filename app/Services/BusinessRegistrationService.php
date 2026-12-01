@@ -99,7 +99,8 @@ class BusinessRegistrationService
                     $ownerData['display_name'] = $fullName;
                 }
                 if ($personalPaths !== []) {
-                    $ownerData['kyc_document'] = $personalPaths;
+                    $owner = User::query()->lockForUpdate()->findOrFail($owner->getKey());
+                    $ownerData['kyc_document'] = array_replace($owner->kyc_document ?? [], $personalPaths);
                 }
                 if ($dob !== null) {
                     $ownerData['dob'] = $dob;

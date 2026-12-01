@@ -2,27 +2,16 @@
 
 namespace App\Http\Requests\Business;
 
-use App\Enums\BusinessUserRole;
 use App\Models\BusinessUser;
 use App\Support\ApiException;
+use App\Support\StaffAccess;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StaffRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        $membership = $this->user()->membershipFor($this->route('business'));
-
-        abort_unless($membership !== null, 403, 'You do not manage this business.');
-
-        if (! $this->isMethodSafe()) {
-            abort_unless(
-                in_array($membership->role, [BusinessUserRole::Owner->value, BusinessUserRole::Manager->value], true),
-                403,
-                'Your role cannot perform this action.',
-            );
-        }
-
+        StaffAccess::authorize($this, $this->route('business'), write: ! $this->isMethodSafe());
         $this->staffMembership();
 
         return true;

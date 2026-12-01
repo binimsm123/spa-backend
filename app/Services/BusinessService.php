@@ -12,6 +12,7 @@ use App\Models\Category;
 use App\Models\Service;
 use App\Models\User;
 use App\Support\ApiException;
+use App\Support\BusinessOwnerIdentity;
 use App\Support\ErrorCode;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
@@ -502,17 +503,21 @@ class BusinessService
     }
 
     /** @param array<string, mixed> $data Validated business attributes. */
-    public function update(Business $business, array $data, bool $adminOverride = false): Business
+    public function update(Business $business, array $data, bool $adminOverride = false, array $ownerDocuments = []): Business
     {
         $newFiles = [];
         $oldFiles = [];
 
         try {
-            $updated = DB::transaction(function () use ($business, $data, $adminOverride, &$newFiles, &$oldFiles): Business {
+            $updated = DB::transaction(function () use ($business, $data, $adminOverride, $ownerDocuments, &$newFiles, &$oldFiles): Business {
                 $locked = Business::query()->lockForUpdate()->findOrFail($business->getKey());
                 $kycFields = array_intersect(array_keys($data), [...Business::KYC_DOCUMENT_TYPES, 'kyc_documents']);
                 if (! $adminOverride && BusinessOnboarding::where('business_id', $locked->id)->exists() && array_intersect(array_keys($data), [...Business::KYC_DOCUMENT_TYPES, 'kyc_documents', 'name', 'phone_number']) !== []) {
                     throw ApiException::conflict(ErrorCode::Conflict, 'Use the onboarding correction flow to change application details or documents.');
+                }
+
+                if ($locked->is_verified && $ownerDocuments !== []) {
+                    throw ValidationException::withMessages(['owner_identity' => 'Owner documents cannot be updated after business verification.']);
                 }
 
                 if ($locked->is_verified && $kycFields !== []) {
@@ -544,6 +549,21 @@ class BusinessService
                     }
                     $paths[$type] = $this->storeUpload($file, 'business-kyc/'.$locked->id, 'local', $newFiles);
                     $this->queueOldFile($locked->kyc_documents[$type] ?? null, 'business-kyc/'.$locked->id.'/', 'local', $oldFiles);
+                }
+
+                if ($ownerDocuments !== []) {
+                    $owner = BusinessOwnerIdentity::owner($locked, lock: true);
+                    if (! $owner) {
+                        throw ValidationException::withMessages(['owner_identity' => 'This business must have one active owner membership.']);
+                    }
+
+                    $ownerPaths = $owner->kyc_document ?? [];
+                    $directory = 'user-kyc/'.$owner->getKey();
+                    foreach ($ownerDocuments as $type => $file) {
+                        $this->queueOldFile($ownerPaths[$type] ?? null, $directory.'/', 'local', $oldFiles);
+                        $ownerPaths[$type] = $this->storeUpload($file, $directory, 'local', $newFiles);
+                    }
+                    $owner->forceFill(['kyc_document' => $ownerPaths])->save();
                 }
 
                 $locked->fill(Arr::except($data, ['category_ids', 'locations', 'address', 'city', 'latitude', 'longitude']));

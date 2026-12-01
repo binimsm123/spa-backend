@@ -26,6 +26,12 @@ class BusinessManagement
 
     public function authorize(Request $request, Business $business, bool $write = false): void
     {
+        if ($request->routeIs('admin.businesses.services.*')) {
+            abort_unless($request->user()->can('admin.catalog.manage'), 403);
+
+            return;
+        }
+
         $membership = $request->user()->membershipFor($business);
         abort_unless($membership !== null, 403, 'You do not manage this business.');
         if ($write) {
@@ -39,6 +45,9 @@ class BusinessManagement
     public function mutate(Request $request, Business $business, string $operation, array $data, callable $callback, bool $requireKey = true): JsonResponse
     {
         $this->newFiles = $this->oldFiles = [];
+        if ($request->routeIs('admin.businesses.services.*')) {
+            $operation = 'admin.'.$operation;
+        }
         $key = $request->header('Idempotency-Key');
         if ($requireKey && (! is_string($key) || $key === '' || strlen($key) > 128)) {
             throw ApiException::validation('A valid Idempotency-Key is required.', ['Idempotency-Key' => ['Use a unique key up to 128 characters.']]);

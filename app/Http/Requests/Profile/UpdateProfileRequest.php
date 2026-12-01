@@ -6,6 +6,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateProfileRequest extends FormRequest
 {
+    public const AVATAR_RULES = ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120'];
+
     public function authorize(): bool
     {
         return true;
@@ -21,7 +23,7 @@ class UpdateProfileRequest extends FormRequest
             'latitude' => ['sometimes', 'nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['sometimes', 'nullable', 'numeric', 'between:-180,180'],
             'timezone' => ['sometimes', 'nullable', 'timezone:all'],
-            'avatar' => ['sometimes', 'nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+            'avatar' => ['sometimes', 'nullable', ...self::AVATAR_RULES],
         ];
     }
 }

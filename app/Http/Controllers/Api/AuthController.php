@@ -16,6 +16,7 @@ use App\Http\Requests\Auth\PasswordVerifyRequest;
 use App\Http\Requests\Auth\RefreshRequest;
 use App\Http\Requests\Auth\RegisterRequest;
 use App\Http\Requests\Auth\VerifyRegistrationRequest;
+use App\Models\PushDevice;
 use App\Models\User;
 use App\Models\VerificationCode;
 use App\Services\AuthService;
@@ -153,6 +154,10 @@ class AuthController extends Controller
     public function logout(LogoutRequest $request): JsonResponse
     {
         $this->auth->logoutByRefreshToken($request->validated('refresh_token'));
+
+        if ($token = $request->validated('fcm_token')) {
+            PushDevice::unregister($request->user()->getKey(), $token);
+        }
 
         $request->user()?->currentAccessToken()?->delete();
 

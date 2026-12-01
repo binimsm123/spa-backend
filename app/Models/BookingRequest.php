@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\BookingRequestStatus;
 use App\Models\Concerns\HasUlid;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
@@ -41,6 +42,29 @@ class BookingRequest extends Model
             'declined_at' => 'datetime',
             'confirmed_at' => 'datetime',
         ];
+    }
+
+    public function scopeScheduledAfterToday(Builder $query): Builder
+    {
+        return $query->where('requested_date', '>', today()->toDateString())->where('expires_at', '>=', now());
+    }
+
+    public function scopeExpiredOrStale(Builder $query): Builder
+    {
+        return $query->where(fn (Builder $expired) => $expired
+            ->where('status', BookingRequestStatus::Expired->value)
+            ->orWhere(fn (Builder $pending) => $pending
+                ->where('status', BookingRequestStatus::Pending->value)
+                ->where(fn (Builder $stale) => $stale
+                    ->where('requested_date', '<', today()->toDateString())
+                    ->orWhere('expires_at', '<', now()))));
+    }
+
+    public function isExpiredOrStale(): bool
+    {
+        return $this->status === BookingRequestStatus::Expired
+            || ($this->status === BookingRequestStatus::Pending
+                && ($this->requested_date?->lt(today()) || $this->expires_at?->lt(now())));
     }
 
     public function user(): BelongsTo
