@@ -101,7 +101,19 @@ it('creates a business with private owner images and updates its hero image afte
     expect($owner->kyc_document['pan'])->toBe('user-kyc/existing-pan.pdf');
 
     $business->forceFill(['is_verified' => true])->save();
-    $replace(['nid_front' => UploadedFile::fake()->image('nid.png')])->assertUnprocessable();
+    $oldNid = $owner->kyc_document['nid'];
+    $oldVat = $business->kyc_documents['vat_pan_document'];
+    $replace([
+        'nid_front' => UploadedFile::fake()->image('nid.png'),
+        'vat_pan_document' => UploadedFile::fake()->image('vat.png'),
+    ])->assertOk();
+    Storage::disk('local')->assertMissing([$oldNid, $oldVat]);
+    Storage::disk('local')->assertExists([
+        $owner->refresh()->kyc_document['nid'],
+        $business->refresh()->kyc_documents['vat_pan_document'],
+    ]);
+    $this->get($endpoint.'/documents/nid_front')->assertOk()->assertHeader('Content-Type', 'image/png');
+    $this->get($endpoint.'/documents/vat_pan_document')->assertOk()->assertHeader('Content-Type', 'image/png');
     $replace(['hero_image' => UploadedFile::fake()->image('replacement.jpg')])->assertOk();
     Storage::disk('public')->assertExists($business->refresh()->hero_image_path);
     Storage::disk('public')->assertMissing($heroPath);

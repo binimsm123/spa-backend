@@ -23,6 +23,8 @@ class Business extends Model
 
     protected $hidden = ['kyc_documents'];
 
+    private bool $allowVerifiedDocumentUpdate = false;
+
     protected $fillable = [
         'name',
         'slug',
@@ -46,12 +48,22 @@ class Business extends Model
     protected static function booted(): void
     {
         static::updating(function (Business $business): void {
-            if ($business->getRawOriginal('is_verified') && $business->isDirty('kyc_documents')) {
+            if (! $business->allowVerifiedDocumentUpdate && $business->getRawOriginal('is_verified') && $business->isDirty('kyc_documents')) {
                 throw ValidationException::withMessages([
                     'kyc_documents' => 'KYC documents cannot be updated after business verification.',
                 ]);
             }
         });
+    }
+
+    public function saveWithAdminDocumentUpdate(): void
+    {
+        $this->allowVerifiedDocumentUpdate = true;
+        try {
+            $this->save();
+        } finally {
+            $this->allowVerifiedDocumentUpdate = false;
+        }
     }
 
     protected function casts(): array

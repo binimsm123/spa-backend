@@ -69,6 +69,10 @@ it('lets the business approve the selected interval and exposes the resulting bo
     $this->actingAs($admin, 'sanctum')->getJson($businessList)->assertOk()
         ->assertJsonPath('data.items.0.pending_booking_requests_count', 0);
     $this->getJson($pendingRequests)->assertOk()->assertJsonCount(0, 'data.items');
+    $this->getJson('/api/v1/admin/bookings/'.$response->json('data.booking_id'))
+        ->assertOk()
+        ->assertJsonPath('data.requested_date', '2026-11-17')
+        ->assertJsonPath('data.requested_time', '10:30');
 });
 
 it('lets an authorized admin review pending booking requests', function (string $action, int $status, string $decision): void {

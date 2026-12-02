@@ -516,11 +516,11 @@ class BusinessService
                     throw ApiException::conflict(ErrorCode::Conflict, 'Use the onboarding correction flow to change application details or documents.');
                 }
 
-                if ($locked->is_verified && $ownerDocuments !== []) {
+                if (! $adminOverride && $locked->is_verified && $ownerDocuments !== []) {
                     throw ValidationException::withMessages(['owner_identity' => 'Owner documents cannot be updated after business verification.']);
                 }
 
-                if ($locked->is_verified && $kycFields !== []) {
+                if (! $adminOverride && $locked->is_verified && $kycFields !== []) {
                     throw ValidationException::withMessages(array_fill_keys($kycFields, 'KYC documents cannot be updated after business verification.'));
                 }
 
@@ -570,7 +570,11 @@ class BusinessService
                 if ($documents !== []) {
                     $locked->forceFill(['kyc_documents' => $paths]);
                 }
-                $locked->save();
+                if ($adminOverride && $documents !== []) {
+                    $locked->saveWithAdminDocumentUpdate();
+                } else {
+                    $locked->save();
+                }
                 $this->locations->save($locked, $data);
                 $this->categories->save($locked, $data);
 

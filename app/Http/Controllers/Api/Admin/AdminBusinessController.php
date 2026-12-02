@@ -14,6 +14,7 @@ use App\Models\Business;
 use App\Models\BusinessClosure;
 use App\Models\BusinessOnboarding;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Services\BusinessOnboardingService;
 use App\Services\BusinessService;
 use App\Support\ApiResponse;
@@ -22,6 +23,7 @@ use App\Support\BusinessOwnerIdentity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -144,6 +146,9 @@ class AdminBusinessController extends Controller
         $data['can_manage_services'] = $request->user()->can('admin.catalog.manage');
         $owner = BusinessOwnerIdentity::owner($business);
         $data['can_upload_owner_identity'] = $owner !== null;
+        $data['password_reset_owner_id'] = $owner?->is_active
+            && ! $owner->can('admin.dashboard.view')
+            && $request->user()->can('admin.users.manage') ? $owner->id : null;
         $data['kyc'] = $this->kycSummary($business, $owner);
         $application = BusinessOnboarding::where('business_id', $business->id)->first();
         if ($application) {
@@ -162,6 +167,26 @@ class AdminBusinessController extends Controller
         ]);
 
         return $this->success($data);
+    }
+
+    public function resetOwnerPassword(Request $request, Business $business, AuthService $auth): JsonResponse
+    {
+        $data = $request->validate([
+            'owner_id' => ['required', 'ulid'],
+            'password' => ['required', 'confirmed', 'string', 'min:8', 'regex:/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,72}$/D'],
+        ], ['password.regex' => 'Use up to 72 bytes with uppercase, lowercase, a number, and a symbol.']);
+
+        DB::transaction(function () use ($request, $business, $auth, $data): void {
+            $owner = BusinessOwnerIdentity::owner($business, lock: true);
+            abort_unless($owner?->id === $data['owner_id'] && $owner->is_active && ! $owner->can('admin.dashboard.view'),
+                409, 'The eligible business owner has changed. Reload the business details and try again.');
+
+            $auth->resetPassword($owner, $data['password']);
+            $auth->revokeAllSessions($owner);
+            AuditLogger::record($request->user(), 'user.password_reset', 'user', $owner->id);
+        }, 3);
+
+        return $this->success(null, 'Owner password changed.');
     }
 
     public function update(UpdateBusinessRequest $request, Business $business, BusinessService $businesses): JsonResponse

@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\Admin;
 
 use App\Enums\BookingRequestStatus;
 use App\Enums\BookingStatus;
+use App\Enums\PaymentPurpose;
+use App\Enums\PaymentStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\BookingRequestResource;
 use App\Http\Resources\BookingResource;
@@ -134,10 +136,18 @@ class AdminBookingController extends Controller
 
     public function show(Request $request, Booking $booking): JsonResponse
     {
-        $booking->load(['items', 'user', 'business', 'payments', 'assignedStaff', 'assignedStaffMembers', 'statusHistory.changedBy', 'review', 'offerRedemption']);
+        $booking->load(['items', 'user', 'business', 'payments', 'assignedStaff', 'assignedStaffMembers', 'statusHistory.changedBy', 'review', 'offerRedemption', 'bookingRequest']);
 
         $data = BookingResource::make($booking)->resolve();
-        $data['payment_gateway'] = $booking->payments->firstWhere('purpose', 'booking')?->gateway?->value;
+        $data['requested_date'] = $booking->bookingRequest?->requested_date?->toDateString();
+        $data['requested_time'] = $booking->bookingRequest?->requested_time?->format('H:i');
+        $payments = $booking->payments->where('purpose', PaymentPurpose::Booking);
+        $paidPayment = $payments->first(fn ($payment) => $payment->status === PaymentStatus::Succeeded
+            && $payment->amount_minor === $booking->total_minor);
+        $payment = $paidPayment ?? $payments->first();
+        $data['can_assign_staff'] = $booking->status === BookingStatus::Confirmed && $paidPayment !== null;
+        $data['payment_status'] = $payment?->status?->value;
+        $data['payment_gateway'] = $payment?->gateway?->value;
         $data['status_history'] = $booking->statusHistory->map(fn ($h) => [
             'old_status' => $h->old_status,
             'new_status' => $h->new_status,
@@ -164,7 +174,14 @@ class AdminBookingController extends Controller
         return $this->resource(BookingResource::make($updated->load(['items', 'user'])), 'Booking updated.');
     }
 
-    public function reassignStaff(Request $request, Booking $booking): JsonResponse
+    public function staffSuggestions(Booking $booking, BookingStaffService $staffing): JsonResponse
+    {
+        $staffing->ensureAdminAssignmentAllowed($booking);
+
+        return $this->success($staffing->suggestions($booking), 'Staff suggestions loaded.');
+    }
+
+    public function reassignStaff(Request $request, Booking $booking, BookingStaffService $staffing): JsonResponse
     {
         $data = $request->validate([
             'staff_user_id' => ['required_without:staff_user_ids', 'ulid'],
@@ -172,7 +189,7 @@ class AdminBookingController extends Controller
             'staff_user_ids.*' => ['required', 'ulid', 'distinct'],
         ]);
         $before = $booking->assigned_staff_user_id;
-        $booking = app(BookingStaffService::class)->assign($booking, $data['staff_user_ids'] ?? [$data['staff_user_id']]);
+        $booking = $staffing->assign($booking, $data['staff_user_ids'] ?? [$data['staff_user_id']], requireConfirmedPayment: true);
         AuditLogger::record($request->user(), 'booking.staff_reassigned', 'booking', $booking->getKey(), ['staff' => $before], ['staff' => $booking->assignedStaffMembers->pluck('id')->all()]);
 
         return $this->resource(BookingResource::make($booking), 'Staff reassigned.');

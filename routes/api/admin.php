@@ -38,6 +38,8 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::post('businesses', [AdminBusinessController::class, 'store']);
         Route::get('businesses/{business}', [AdminBusinessController::class, 'show'])->whereUlid('business');
         Route::patch('businesses/{business}', [AdminBusinessController::class, 'update'])->whereUlid('business');
+        Route::post('businesses/{business}/owner-password', [AdminBusinessController::class, 'resetOwnerPassword'])
+            ->middleware('permission:admin.users.manage')->whereUlid('business');
         Route::put('businesses/{business}/hours', [AdminBusinessController::class, 'updateHours'])->whereUlid('business');
         Route::post('businesses/{business}/closures', [AdminBusinessController::class, 'addClosure'])->whereUlid('business');
         Route::patch('businesses/{business}/closures/{closure}', [AdminBusinessController::class, 'updateClosure'])->whereUlid('business')->whereUlid('closure')->scopeBindings();
@@ -72,6 +74,7 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::patch('bookings/{booking}/visibility', [AdminBookingController::class, 'updateVisibility'])->whereUlid('booking');
         Route::patch('bookings/requests/{bookingRequest}/visibility', [AdminBookingController::class, 'updateRequestVisibility'])->whereUlid('bookingRequest');
         Route::patch('bookings/{booking}/status', [AdminBookingController::class, 'updateStatus'])->whereUlid('booking');
+        Route::get('bookings/{booking}/staff-suggestions', [AdminBookingController::class, 'staffSuggestions'])->whereUlid('booking');
         Route::patch('bookings/{booking}/staff', [AdminBookingController::class, 'reassignStaff'])->whereUlid('booking');
     });
 

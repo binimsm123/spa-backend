@@ -167,12 +167,38 @@ it('keeps assignment separate from booking status updates', function (): void {
     $this->assertDatabaseCount('booking_staff', 0);
 });
 
-it('uses the same staffing checks for admin reassignment and filters bookings by every assigned staff member', function (): void {
+it('lets admins use the same staff suggestions and assign the team only for confirmed, paid bookings', function (): void {
     [, , , $booking, $first, $second] = bookingStaffFixture();
     actingAsSuperadmin();
 
-    $this->patchJson('/api/v1/admin/bookings/'.$booking->id.'/staff', ['staff_user_ids' => [$first->user_id, $second->user_id]])
-        ->assertOk()->assertJsonCount(2, 'data.assigned_staff_members');
+    $url = '/api/v1/admin/bookings/'.$booking->id;
+    $team = ['staff_user_ids' => [$first->user_id, $second->user_id]];
+    $this->getJson($url.'/staff-suggestions')->assertConflict();
+    $this->patchJson($url.'/staff', $team)->assertConflict();
+
+    $booking->update(['status' => 'confirmed']);
+    $this->getJson($url)->assertOk()->assertJsonPath('data.can_assign_staff', false);
+    $this->getJson($url.'/staff-suggestions')->assertConflict();
+    $this->patchJson($url.'/staff', $team)->assertConflict();
+
+    $payment = [
+        'user_id' => $booking->user_id,
+        'gateway' => 'esewa',
+        'purpose' => 'booking',
+        'amount_minor' => $booking->total_minor,
+        'currency' => $booking->currency,
+    ];
+    $booking->payments()->create([...$payment, 'status' => 'failed']);
+    $booking->payments()->create([...$payment, 'status' => 'succeeded']);
+
+    $this->getJson($url)->assertOk()->assertJsonPath('data.can_assign_staff', true)
+        ->assertJsonPath('data.payment_status', 'succeeded');
+    $suggestions = $this->getJson($url.'/staff-suggestions')->assertOk()
+        ->assertJsonPath('data.required_staff_count', 2)->assertJsonCount(2, 'data.suggested_staff');
+    expect(collect($suggestions->json('data.suggested_staff'))->pluck('id')->all())
+        ->toEqualCanonicalizing($team['staff_user_ids']);
+    $this->assertDatabaseCount('booking_staff', 0);
+    $this->patchJson($url.'/staff', $team)->assertOk()->assertJsonCount(2, 'data.assigned_staff_members');
     $this->getJson('/api/v1/admin/bookings?staff_user_id='.$second->user_id)->assertOk()
         ->assertJsonCount(1, 'data.items')->assertJsonPath('data.items.0.id', $booking->id);
 

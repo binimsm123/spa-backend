@@ -2,6 +2,9 @@
 
 namespace App\Services;
 
+use App\Enums\BookingStatus;
+use App\Enums\PaymentPurpose;
+use App\Enums\PaymentStatus;
 use App\Models\Booking;
 use App\Models\Business;
 use App\Models\Service;
@@ -16,6 +19,17 @@ class BookingStaffService
         private readonly StaffAvailabilityService $staffing,
         private readonly AvailabilityService $availability,
     ) {}
+
+    public function ensureAdminAssignmentAllowed(Booking $booking): void
+    {
+        if ($booking->status !== BookingStatus::Confirmed || ! $booking->payments()
+            ->where('purpose', PaymentPurpose::Booking->value)
+            ->where('status', PaymentStatus::Succeeded->value)
+            ->where('amount_minor', $booking->total_minor)
+            ->exists()) {
+            throw ApiException::conflict(ErrorCode::BookingStatusTransitionInvalid, 'Staff assignment requires a confirmed, paid booking.');
+        }
+    }
 
     /** @return array{required_staff_count: int, suggested_staff: array<int, array{id: string, display_name: ?string, job_title: ?string}>} */
     public function suggestions(Booking $booking): array
@@ -39,11 +53,14 @@ class BookingStaffService
     }
 
     /** @param array<int, string> $staffIds */
-    public function assign(Booking $booking, array $staffIds): Booking
+    public function assign(Booking $booking, array $staffIds, bool $requireConfirmedPayment = false): Booking
     {
-        return DB::transaction(function () use ($booking, $staffIds): Booking {
+        return DB::transaction(function () use ($booking, $staffIds, $requireConfirmedPayment): Booking {
             $business = Business::query()->whereKey($booking->business_id)->lockForUpdate()->firstOrFail();
             $booking = Booking::query()->whereKey($booking->id)->lockForUpdate()->with('items')->firstOrFail();
+            if ($requireConfirmedPayment) {
+                $this->ensureAdminAssignmentAllowed($booking);
+            }
             if (! in_array($booking->status->value, ['awaiting_payment', 'confirmed', 'in_progress'], true)) {
                 throw ApiException::conflict(ErrorCode::BookingStatusTransitionInvalid, 'Staff can only be assigned to active bookings.');
             }
