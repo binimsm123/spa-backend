@@ -12,6 +12,11 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
+        if ($this->app->environment('local') && config('queue.default') === 'redis') {
+            $this->app->register(\Laravel\Horizon\HorizonServiceProvider::class);
+            $this->app->register(HorizonServiceProvider::class);
+        }
+
         $this->app->extend(\Illuminate\Cache\RateLimiter::class, fn ($limiter, $app) => new RetryingRateLimiter(
             $app->make('cache')->driver($app['config']->get('cache.limiter')),
         ));
