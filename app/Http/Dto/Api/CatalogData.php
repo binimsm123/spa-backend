@@ -13,6 +13,7 @@ final readonly class CatalogData
         private User $user,
         private LengthAwarePaginator|Collection $categories,
         private int $unreadCount,
+        private array $banners = [],
     ) {}
 
     public function toArray(): array
@@ -34,7 +35,8 @@ final readonly class CatalogData
                 'longitude' => $this->user->longitude !== null ? (float) $this->user->longitude : null,
             ],
             'unread_notification_count' => $this->unreadCount,
-            'banner' => null,
+            'banner' => $this->banners[0] ?? null,
+            'banners' => $this->banners,
             'categories' => BusinessCatalogResource::categoryListing($categories),
         ];
 

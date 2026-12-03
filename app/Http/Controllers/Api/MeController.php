@@ -9,10 +9,12 @@ use App\Http\Requests\Profile\UpdateProfileRequest;
 use App\Http\Resources\UserResource;
 use App\Models\BusinessLocation;
 use App\Models\User;
+use App\Services\AuthService;
 use App\Services\NotificationService;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -27,6 +29,19 @@ class MeController extends Controller
     public function me(Request $request): JsonResponse
     {
         return $this->success((new ProfileData($request->user()))->toArray(), 'Profile loaded.');
+    }
+
+    public function destroyMe(Request $request, AuthService $auth): JsonResponse
+    {
+        DB::transaction(function () use ($request, $auth): void {
+            $user = User::query()->lockForUpdate()->findOrFail($request->user()->getKey());
+            abort_unless($user->hasExactRoles('customer'), 403, 'Only customer accounts can be deleted here.');
+
+            $auth->revokeAllSessions($user);
+            $user->delete();
+        }, 3);
+
+        return $this->success(null, 'Profile deleted.');
     }
 
     public function personalDocument(Request $request, string $document): StreamedResponse

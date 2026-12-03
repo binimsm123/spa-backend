@@ -94,3 +94,34 @@ it('rejects invalid address updates with 422 without changing the current user',
 it('requires authentication to update the users address', function (): void {
     $this->patchJson('/api/v1/users/me/location', ['address' => 'Street 12'])->assertUnauthorized();
 });
+
+it('soft deletes the authenticated customer and revokes their sessions', function (): void {
+    [$customer, $tokens] = registerCustomer();
+    $otherUser = User::factory()->create();
+
+    $this->withToken($tokens['access_token'])
+        ->deleteJson('/api/v1/users/me', ['user_id' => $otherUser->id])
+        ->assertOk()
+        ->assertJsonPath('message', 'Profile deleted.');
+
+    $this->assertSoftDeleted($customer);
+    $this->assertNotSoftDeleted($otherUser);
+    expect($customer->tokens()->exists())->toBeFalse();
+
+    auth()->forgetGuards();
+    $this->getJson('/api/v1/users/me')->assertUnauthorized();
+    $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $tokens['refresh_token']])->assertUnauthorized();
+});
+
+it('requires authentication to delete a profile', function (): void {
+    $this->deleteJson('/api/v1/users/me')->assertUnauthorized();
+});
+
+it('protects accounts with an admin role from customer self-deletion', function (): void {
+    $admin = actingAsSuperadmin();
+    $admin->assignRole('customer');
+
+    $this->deleteJson('/api/v1/users/me')->assertForbidden();
+
+    $this->assertNotSoftDeleted($admin);
+});

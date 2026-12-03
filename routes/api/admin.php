@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\Admin\AdminBookingController;
 use App\Http\Controllers\Api\Admin\AdminBusinessController;
 use App\Http\Controllers\Api\Admin\AdminCatalogController;
 use App\Http\Controllers\Api\Admin\AdminDashboardController;
+use App\Http\Controllers\Api\Admin\AdminHomeBannerController;
 use App\Http\Controllers\Api\Admin\AdminNotificationController;
 use App\Http\Controllers\Api\Admin\AdminOfferController;
 use App\Http\Controllers\Api\Admin\AdminPaymentController;
@@ -51,6 +52,12 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
 
     // Catalog
     Route::middleware('permission:admin.catalog.manage')->group(function (): void {
+        Route::get('home-banners', [AdminHomeBannerController::class, 'index']);
+        Route::post('home-banners', [AdminHomeBannerController::class, 'store']);
+        Route::get('home-banners/{homeBanner}', [AdminHomeBannerController::class, 'show'])->whereNumber('homeBanner');
+        Route::patch('home-banners/{homeBanner}', [AdminHomeBannerController::class, 'update'])->whereNumber('homeBanner');
+        Route::patch('home-banners/{homeBanner}/visibility', [AdminHomeBannerController::class, 'visibility'])->whereNumber('homeBanner');
+        Route::delete('home-banners/{homeBanner}', [AdminHomeBannerController::class, 'destroy'])->whereNumber('homeBanner');
         Route::get('catalog/businesses', [AdminBookingController::class, 'businesses']);
         Route::get('categories', [AdminCatalogController::class, 'categories']);
         Route::post('categories', [AdminCatalogController::class, 'storeCategory']);

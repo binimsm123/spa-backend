@@ -8,11 +8,15 @@ use App\Http\Dto\Api\CatalogData;
 use App\Http\Requests\Catalog\BusinessCatalogRequest;
 use App\Http\Resources\BusinessCatalogResource;
 use App\Http\Resources\BusinessResource;
+use App\Http\Resources\HomeBannerResource;
 use App\Models\Business;
+use App\Models\HomeBanner;
 use App\Models\Service;
 use App\Services\BusinessService;
 use App\Services\NotificationService;
 use App\Support\ApiResponse;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -30,7 +34,7 @@ class HomeController extends Controller
         $filters = $request->validated();
         $categories = $this->businesses->paginateCategories((int) ($filters['per_page'] ?? 20), $filters);
 
-        return $this->success((new CatalogData($request->user(), $categories, $this->notifications->unreadCount($request->user())))->toArray(), 'Home catalog loaded.');
+        return $this->catalogResponse($request, $categories);
     }
 
     public function newHome(BusinessCatalogRequest $request): JsonResponse
@@ -41,7 +45,19 @@ class HomeController extends Controller
         }
         $categories = $this->businesses->categoriesWithBusiness($request->validated(), loadServices: $loadServices);
 
-        return $this->success((new CatalogData($request->user(), $categories, $this->notifications->unreadCount($request->user())))->toArray(), 'Home catalog loaded.');
+        return $this->catalogResponse($request, $categories);
+    }
+
+    private function catalogResponse(BusinessCatalogRequest $request, LengthAwarePaginator|Collection $categories): JsonResponse
+    {
+        $banners = HomeBannerResource::collection(HomeBanner::query()->where('is_hidden', false)->latest('id')->get())->resolve($request);
+
+        return $this->success((new CatalogData(
+            $request->user(),
+            $categories,
+            $this->notifications->unreadCount($request->user()),
+            $banners,
+        ))->toArray(), 'Home catalog loaded.');
     }
 
     public function businesses(BusinessCatalogRequest $request): JsonResponse

@@ -18,6 +18,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function (): void {
     Route::get('users/me', [MeController::class, 'me']);
     Route::get('users/me/kyc-documents/{document}', [MeController::class, 'personalDocument'])->name('users.personal-documents.show');
     Route::patch('users/me', [MeController::class, 'updateMe']);
+    Route::delete('users/me', [MeController::class, 'destroyMe']);
     Route::get('locations', [MeController::class, 'locations']);
     Route::patch('users/me/location', [MeController::class, 'updateLocation']);
 
