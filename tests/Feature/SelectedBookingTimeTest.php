@@ -28,6 +28,7 @@ it('submits the chosen date and time for business approval without creating a bo
     $response = $this->actingAs($customer, 'sanctum')->postJson('/api/v1/bookings/requests', $payload)
         ->assertAccepted()->assertJsonPath('data.status', 'pending')->assertJsonPath('data.requested_time', '10:30')
         ->assertJsonPath('data.timezone', 'Asia/Kathmandu')->assertJsonPath('data.booking_id', null)
+        ->assertJsonPath('data.expires_in', 90)
         ->assertJsonMissingPath('data.available_times');
     $id = $response->json('data.booking_request_id');
 
@@ -186,10 +187,22 @@ it('removes the customer confirmation and business proposal and decline APIs', f
     $this->postJson("/api/v1/business/{$business->id}/bookings/requests/{$request->id}/decline")->assertNotFound();
 });
 
-it('rejects expired approval and rejection without changing the request', function (string $action): void {
+it('counts down from 90 seconds and blocks decisions at the deadline before cleanup', function (string $action): void {
     [$business, $service, $price, $owner, $customer, $payload] = selectedTimeFixture();
+    $createdAt = now();
     $request = app(BookingService::class)->createRequest($customer, $payload);
-    $request->update(['expires_at' => now()->subSecond()]);
+    $statusUrl = "/api/v1/bookings/requests/{$request->id}";
+
+    $this->actingAs($customer, 'sanctum');
+    foreach ([0 => 90, 1 => 89, 2 => 88, 89 => 1] as $elapsed => $remaining) {
+        $this->travelTo($createdAt->copy()->addSeconds($elapsed));
+        $this->getJson($statusUrl)->assertOk()->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.expires_in', $remaining);
+    }
+
+    $this->travelTo($createdAt->copy()->addSeconds(90));
+    $this->getJson($statusUrl)->assertOk()->assertJsonPath('data.status', 'expired')
+        ->assertJsonPath('data.expires_in', 0);
 
     $this->actingAs($owner, 'sanctum')->postJson("/api/v1/business/{$business->id}/bookings/requests/{$request->id}/{$action}")
         ->assertConflict()->assertJsonPath('code', 'BOOKING_REQUEST_EXPIRED');

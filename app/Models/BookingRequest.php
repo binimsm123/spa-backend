@@ -46,7 +46,7 @@ class BookingRequest extends Model
 
     public function scopeScheduledAfterToday(Builder $query): Builder
     {
-        return $query->where('requested_date', '>', today()->toDateString())->where('expires_at', '>=', now());
+        return $query->where('requested_date', '>', today()->toDateString())->where('expires_at', '>', now());
     }
 
     public function scopeExpiredOrStale(Builder $query): Builder
@@ -57,14 +57,14 @@ class BookingRequest extends Model
                 ->where('status', BookingRequestStatus::Pending->value)
                 ->where(fn (Builder $stale) => $stale
                     ->where('requested_date', '<', today()->toDateString())
-                    ->orWhere('expires_at', '<', now()))));
+                    ->orWhere('expires_at', '<=', now()))));
     }
 
     public function isExpiredOrStale(): bool
     {
         return $this->status === BookingRequestStatus::Expired
             || ($this->status === BookingRequestStatus::Pending
-                && ($this->requested_date?->lt(today()) || $this->expires_at?->lt(now())));
+                && ($this->requested_date?->lt(today()) || $this->expires_at?->lte(now())));
     }
 
     public function user(): BelongsTo

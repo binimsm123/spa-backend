@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\HomeBanner;
+use App\Models\Offer;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -79,6 +80,50 @@ it('requires a reference for an internal banner destination', function (): void 
     $this->postJson('/api/v1/admin/home-banners', ['destination_module' => 'services'])
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['destination_reference']);
+});
+
+it('resolves the displayed banner references to mobile destination IDs', function (): void {
+    [$business, $service] = createBusinessWithService();
+    $offer = Offer::query()->create([
+        'code' => 'BANNERDEAL', 'title' => 'Banner deal', 'discount_type' => 'fixed', 'discount_value' => 100,
+        'starts_at' => now()->subDay(), 'expires_at' => now()->addDay(), 'status' => 'active',
+    ]);
+    $this->actingAs(User::factory()->create(), 'sanctum');
+
+    foreach ([
+        ['businesses', $business->slug, ['business_id' => $business->id]],
+        ['businesses', $business->id, ['business_id' => $business->id]],
+        ['services', $service->slug, ['business_id' => $business->id, 'service_id' => $service->id]],
+        ['services', $service->id, ['business_id' => $business->id, 'service_id' => $service->id]],
+        ['offers', 'bannerdeal', ['offer_id' => $offer->id]],
+        ['offers', $offer->id, ['offer_id' => $offer->id]],
+    ] as [$module, $reference, $destination]) {
+        $banner = HomeBanner::query()->create([
+            'image_path' => 'home-banners/test.png', 'destination_module' => $module, 'destination_reference' => $reference,
+        ]);
+        $this->getJson("/api/v1/home/banners/{$banner->id}/destination")
+            ->assertOk()->assertJsonPath('data', ['destination_module' => $module, ...$destination]);
+    }
+});
+
+it('refuses hidden banners and ambiguous or unavailable service references', function (): void {
+    [$business, $service] = createBusinessWithService();
+    [, $otherService] = createBusinessWithService();
+    $otherService->update(['slug' => $service->slug]);
+    $banner = HomeBanner::query()->create([
+        'image_path' => 'home-banners/test.png', 'destination_module' => 'services', 'destination_reference' => $service->slug,
+    ]);
+    $endpoint = "/api/v1/home/banners/{$banner->id}/destination";
+    $this->getJson($endpoint)->assertUnauthorized();
+    $this->actingAs(User::factory()->create(), 'sanctum')->getJson($endpoint)->assertNotFound();
+
+    $banner->update(['destination_reference' => $service->id]);
+    $this->getJson($endpoint)->assertOk()->assertJsonPath('data.service_id', $service->id);
+    $business->update(['is_online' => false]);
+    $this->getJson($endpoint)->assertNotFound();
+    $business->update(['is_online' => true]);
+    $banner->forceFill(['is_hidden' => true])->save();
+    $this->getJson($endpoint)->assertNotFound();
 });
 
 it('edits, hides, shows and deletes home banners', function (): void {

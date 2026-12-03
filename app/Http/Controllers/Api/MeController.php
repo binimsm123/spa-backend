@@ -84,6 +84,7 @@ class MeController extends Controller
 
         if ($request->hasFile('avatar')) {
             $path = $request->file('avatar')->store('avatars', 'public');
+            abort_if($path === false, 500, 'Could not save the profile photo.');
             $data['image'] = $path;
         }
 
@@ -96,9 +97,13 @@ class MeController extends Controller
             $user->forceFill(['mobile_verified_at' => null])->save();
         }
 
-        unset($data['mobile']);
+        unset($data['mobile'], $data['avatar']);
 
-        $user->fill($data)->save();
+        $user->fill($data);
+        if ($user->isDirty('email')) {
+            $user->email_verified_at = null;
+        }
+        $user->save();
 
         return $this->success((new ProfileData($user->refresh()))->toArray(), 'Profile updated.');
     }

@@ -87,7 +87,7 @@ class AdminBookingController extends Controller
                 ($filters['status'] ?? null) === BookingRequestStatus::Pending->value && ! $request->boolean('hidden'),
                 fn ($q) => $request->filled('business_id')
                     ? $q->scheduledAfterToday()
-                    : $q->where('requested_date', '>=', today()->toDateString())->where('expires_at', '>=', now()),
+                    : $q->where('requested_date', '>=', today()->toDateString())->where('expires_at', '>', now()),
             )
             ->when($request->query('business_id'), fn ($q, $id) => $q->where('business_id', $id))
             ->when($request->query('from'), fn ($q, $from) => $q->whereDate('requested_date', '>=', $from))
