@@ -11,14 +11,18 @@ use App\Http\Resources\BusinessResource;
 use App\Http\Resources\HomeBannerResource;
 use App\Models\Business;
 use App\Models\HomeBanner;
+use App\Models\Offer;
 use App\Models\Service;
 use App\Services\BusinessService;
 use App\Services\NotificationService;
+use App\Support\ApiException;
 use App\Support\ApiResponse;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 class HomeController extends Controller
 {
@@ -58,6 +62,61 @@ class HomeController extends Controller
             $this->notifications->unreadCount($request->user()),
             $banners,
         ))->toArray(), 'Home catalog loaded.');
+    }
+
+    public function bannerDestination(HomeBanner $homeBanner): JsonResponse
+    {
+        $reference = trim((string) $homeBanner->destination_reference);
+        if ($homeBanner->is_hidden || $reference === '') {
+            throw ApiException::notFound('This banner destination is unavailable.');
+        }
+
+        $byId = Str::isUlid($reference);
+        $destination = match ($homeBanner->destination_module) {
+            'businesses' => $this->bannerBusiness($reference, $byId),
+            'services' => $this->bannerService($reference, $byId),
+            'offers' => $this->bannerOffer($reference, $byId),
+            default => null,
+        };
+
+        if ($destination === null) {
+            throw ApiException::notFound('This banner destination is unavailable.');
+        }
+
+        return $this->success(['destination_module' => $homeBanner->destination_module, ...$destination]);
+    }
+
+    private function bannerBusiness(string $reference, bool $byId): ?array
+    {
+        $id = Business::query()->where('status', 'active')->where('is_online', true)
+            ->where($byId ? 'id' : 'slug', $reference)->value('id');
+
+        return $id ? ['business_id' => $id] : null;
+    }
+
+    private function bannerService(string $reference, bool $byId): ?array
+    {
+        $services = Service::query()->where('status', 'active')->where('is_bookable', true)
+            ->whereHas('business', fn (Builder $query) => $query->where('status', 'active')->where('is_online', true))
+            ->where($byId ? 'id' : 'slug', $reference)->limit(2)->get(['id', 'business_id']);
+
+        if ($services->count() !== 1) {
+            return null;
+        }
+
+        $service = $services->first();
+
+        return ['business_id' => $service->business_id, 'service_id' => $service->id];
+    }
+
+    private function bannerOffer(string $reference, bool $byId): ?array
+    {
+        $id = Offer::query()->where('status', '!=', 'paused')
+            ->where(fn (Builder $query) => $query->whereNull('business_id')
+                ->orWhereHas('business', fn (Builder $business) => $business->where('status', 'active')))
+            ->where($byId ? 'id' : 'code', $byId ? $reference : strtoupper($reference))->value('id');
+
+        return $id ? ['offer_id' => $id] : null;
     }
 
     public function businesses(BusinessCatalogRequest $request): JsonResponse

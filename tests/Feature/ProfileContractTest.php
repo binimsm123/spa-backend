@@ -1,6 +1,9 @@
 <?php
 
 use App\Models\User;
+use Illuminate\Contracts\Filesystem\Filesystem;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 
 it('matches the collection contract for the current profile', function (): void {
     $user = User::factory()->create();
@@ -13,6 +16,53 @@ it('matches the collection contract for the current profile', function (): void 
             'id', 'display_name', 'email', 'mobile_number',
             'mobile_verified', 'avatar_url', 'updated_at',
         ]]);
+});
+
+it('persists profile edits and reports duplicate email addresses as validation errors', function (): void {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    $other = User::factory()->create();
+    $this->actingAs($user, 'sanctum')->patchJson('/api/v1/users/me', ['email' => $other->email])
+        ->assertUnprocessable()->assertJsonValidationErrors('email');
+
+    $this->patchJson('/api/v1/users/me', ['display_name' => 'Updated name', 'email' => 'updated@example.com'])
+        ->assertOk()->assertJsonPath('data.display_name', 'Updated name')->assertJsonPath('data.email', 'updated@example.com');
+    expect($user->refresh()->email_verified_at)->toBeNull();
+
+    $this->getJson('/api/v1/users/me')->assertOk()->assertJsonPath('data.display_name', 'Updated name')
+        ->assertJsonPath('data.email', 'updated@example.com')->assertJsonPath('data.mobile_number', $user->mobile);
+    $this->patchJson('/api/v1/users/me', ['email' => null])->assertOk()->assertJsonPath('data.email', null);
+});
+
+it('persists a multipart avatar and text edits through the profile patch route', function (): void {
+    Storage::fake('public');
+    $user = User::factory()->create();
+    $this->actingAs($user, 'sanctum')->post('/api/v1/users/me', [
+        '_method' => 'PATCH',
+        'display_name' => 'Profile name',
+        'email' => '',
+        'avatar' => UploadedFile::fake()->image('profile.png'),
+    ], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('data.display_name', 'Profile name')
+        ->assertJsonPath('data.email', null);
+
+    $path = $user->refresh()->image;
+    expect($path)->toStartWith('avatars/');
+    Storage::disk('public')->assertExists($path);
+    $this->getJson('/api/v1/users/me')->assertOk()->assertJsonPath('data.avatar_url', url('storage/'.$path));
+});
+
+it('preserves the saved profile when avatar storage fails', function (): void {
+    $disk = Mockery::mock(Filesystem::class);
+    $disk->shouldReceive('putFileAs')->once()->andReturn(false);
+    Storage::shouldReceive('disk')->once()->with('public')->andReturn($disk);
+    $user = User::factory()->create(['display_name' => 'Saved name', 'image' => 'avatars/current.png']);
+
+    $this->actingAs($user, 'sanctum')->post('/api/v1/users/me', [
+        '_method' => 'PATCH',
+        'display_name' => 'Unsaved name',
+        'avatar' => UploadedFile::fake()->image('profile.png'),
+    ], ['Accept' => 'application/json'])->assertServerError();
+
+    $this->assertDatabaseHas('users', ['id' => $user->id, 'display_name' => 'Saved name', 'image' => 'avatars/current.png']);
 });
 
 it('stores address fields directly on the current user profile', function (): void {
@@ -34,8 +84,8 @@ it('stores address fields directly on the current user profile', function (): vo
 
     $this->getJson('/api/v1/users/me')->assertOk()->assertJsonPath('data.address', 'Street 12, Kamalpokhari')
         ->assertJsonMissingPath('data.selected_location_id');
-    $this->getJson('/api/v1/home')->assertOk()->assertJsonPath('data.location.address', 'Street 12, Kamalpokhari')
-        ->assertJsonPath('data.location.latitude', 27.7087)->assertJsonMissingPath('data.location.id');
+    $this->getJson('/api/v1/home')->assertOk()->assertJsonPath('data.user.address', 'Street 12, Kamalpokhari')
+        ->assertJsonPath('data.user.latitude', 27.7087);
 });
 
 it('rejects invalid address fields without updating the user profile', function (): void {

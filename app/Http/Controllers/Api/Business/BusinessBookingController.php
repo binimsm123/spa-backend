@@ -43,7 +43,7 @@ class BusinessBookingController extends Controller
             )
             ->when(
                 ($filters['status'] ?? null) === BookingRequestStatus::Pending->value && ! $request->boolean('hidden'),
-                fn ($q) => $q->where('requested_date', '>=', today()->toDateString())->where('expires_at', '>=', now()),
+                fn ($q) => $q->where('requested_date', '>=', today()->toDateString())->where('expires_at', '>', now()),
             )
             ->orderByDesc('created_at');
 

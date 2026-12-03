@@ -82,7 +82,7 @@ class BookingService
                 'timezone' => $business->timezone,
                 'status' => BookingRequestStatus::Pending->value,
                 'idempotency_key' => (string) Str::ulid(),
-                'expires_at' => now()->addHours((int) config('spa.booking.request_ttl_hours', 24)),
+                'expires_at' => now()->addSeconds((int) config('spa.booking.request_ttl_seconds', 90)),
             ]);
 
             $this->notifications->notify(
@@ -265,7 +265,7 @@ class BookingService
             throw ApiException::conflict(ErrorCode::BookingRequestNotAccepted, 'Only pending booking requests can be approved.');
         }
 
-        if ($request->expires_at->isPast()) {
+        if ($request->expires_at->lte(now())) {
             throw ApiException::conflict(ErrorCode::BookingRequestExpired, 'This booking request has expired.');
         }
     }
@@ -295,7 +295,7 @@ class BookingService
             if ($request->status !== BookingRequestStatus::Pending) {
                 throw ApiException::conflict(ErrorCode::BookingStatusTransitionInvalid, 'Only pending booking requests can be rejected.');
             }
-            if ($request->expires_at->isPast()) {
+            if ($request->expires_at->lte(now())) {
                 throw ApiException::conflict(ErrorCode::BookingRequestExpired, 'This booking request has expired.');
             }
 
@@ -427,7 +427,7 @@ class BookingService
     {
         return BookingRequest::query()
             ->where('status', BookingRequestStatus::Pending->value)
-            ->where('expires_at', '<', now())
+            ->where('expires_at', '<=', now())
             ->update(['status' => BookingRequestStatus::Expired->value]);
     }
 

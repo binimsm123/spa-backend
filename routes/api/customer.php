@@ -27,6 +27,7 @@ Route::middleware(['auth:sanctum', 'throttle:api'])->group(function (): void {
 
     // Home + discovery
     Route::get('home', [HomeController::class, 'newHome']);
+    Route::get('home/banners/{homeBanner}/destination', [HomeController::class, 'bannerDestination'])->whereNumber('homeBanner');
     // Route::get('newHome', [HomeController::class, 'newHome']);
     Route::get('businesses', [HomeController::class, 'businesses']);
     Route::get('businesses/{business}', [HomeController::class, 'businessDetail']);

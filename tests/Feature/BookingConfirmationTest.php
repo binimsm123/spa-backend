@@ -69,6 +69,7 @@ it('approves the selected request time with the selected service duration', func
 });
 
 it('returns 409 for a proposed time that has started without creating a booking', function (string $currentTime): void {
+    config(['spa.booking.request_ttl_seconds' => 7200]);
     [$customer, $business, $service, $request] = createProposedConfirmationRequest();
     $this->travelTo(Carbon::parse('2026-11-03 '.$currentTime, 'Asia/Kathmandu'));
 
