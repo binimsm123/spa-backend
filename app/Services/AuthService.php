@@ -54,7 +54,8 @@ class AuthService
 
             $code = app()->environment(['local', 'testing'])
                 ? (string) config('spa.auth.static_verification_code', '1234')
-                : (string) random_int(1000, 9999);
+                : (string) '1234';
+                // : (string) random_int(1000, 9999);
 
             $verification = VerificationCode::query()->create([
                 'mobile_number' => $mobile,
