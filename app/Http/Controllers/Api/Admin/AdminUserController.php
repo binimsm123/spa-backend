@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AuthService;
 use App\Support\AuditLogger;
 use App\Support\ApiResponse;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +57,7 @@ class AdminUserController extends Controller
     private function userList(Request $request, ?string $group = null): JsonResponse
     {
         $filters = $request->validate([
-            'q' => ['sometimes', 'string', 'max:120'],
+            'q' => ['sometimes', 'nullable', 'string', 'max:120'],
             'role' => ['sometimes', 'string', 'in:superadmin,owner,manager,staff,customer'],
             'status' => ['sometimes', 'string', 'in:enabled,disabled'],
             'created_from' => ['sometimes', 'date_format:Y-m-d'],
@@ -70,21 +71,46 @@ class AdminUserController extends Controller
         $query = User::query()->with('roles')
             ->when($group === 'customer', fn ($q) => $q->whereHas('roles', fn ($r) => $r->where('name', 'customer')))
             ->when($group === 'admins', fn ($q) => $q->whereHas('roles', fn ($r) => $r->where('name', 'superadmin')))
-            ->when(isset($filters['q']), function ($q) use ($filters): void {
-                $like = '%'.strtolower($filters['q']).'%';
-                $q->where(fn ($w) => $w->whereRaw('LOWER(display_name) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(mobile) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(email) LIKE ?', [$like]));
-            })
+            ->when(isset($filters['q']), fn (Builder $query) => $this->applyDirectorySearch($query, $filters['q']))
             ->when(isset($filters['role']), fn ($q) => $q->whereHas('roles', fn ($r) => $r->where('name', $filters['role'])))
             ->when(($filters['status'] ?? null) === 'disabled', fn ($q) => $q->where('is_active', false))
             ->when(($filters['status'] ?? null) === 'enabled', fn ($q) => $q->where('is_active', true))
             ->when(isset($filters['created_from']), fn ($q) => $q->whereDate('created_at', '>=', $filters['created_from']))
             ->when(isset($filters['created_to']), fn ($q) => $q->whereDate('created_at', '<=', $filters['created_to']))
             ->when(isset($filters['signup_from']), fn ($q) => $q->where('signup_from', $filters['signup_from']))
-            ->orderByDesc('created_at');
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
 
         return $this->paginated(UserResource::collection($query->paginate($perPage)));
+    }
+
+    private function applyDirectorySearch(Builder $query, string $term): void
+    {
+        $term = preg_replace('/\s+/u', ' ', trim($term)) ?? $term;
+        if ($term === '') {
+            return;
+        }
+
+        $like = '%'.strtr(mb_strtolower($term), ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+        $digits = preg_match('/^\+?[0-9 ().-]+$/', $term) ? preg_replace('/\D/', '', $term) : '';
+        // Local customer accounts may store the Nepali mobile number without its country code.
+        if (preg_match('/^(?:00)?977(9[0-9]{9})$/', $digits, $number)) {
+            $digits = $number[1];
+        }
+
+        $query->where(function (Builder $matches) use ($like, $digits): void {
+            $matches->whereRaw("LOWER(display_name) LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("LOWER(mobile) LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("LOWER(email) LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("LOWER(id) LIKE ? ESCAPE '!'", [$like]);
+
+            if ($digits !== '') {
+                $matches->orWhereRaw(
+                    "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(mobile, ' ', ''), '-', ''), '(', ''), ')', ''), '.', ''), '+', '') LIKE ?",
+                    ['%'.$digits.'%'],
+                );
+            }
+        });
     }
 
     public function show(Request $request, User $user): JsonResponse
