@@ -7,6 +7,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Kreait\Firebase\Factory;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -16,6 +17,12 @@ class AppServiceProvider extends ServiceProvider
             $this->app->register(\Laravel\Horizon\HorizonServiceProvider::class);
             $this->app->register(HorizonServiceProvider::class);
         }
+
+        $this->app->extend(Factory::class, function (Factory $factory): Factory {
+            $projectId = config('services.fcm.project_id');
+
+            return $projectId ? $factory->withProjectId($projectId) : $factory;
+        });
 
         $this->app->extend(\Illuminate\Cache\RateLimiter::class, fn ($limiter, $app) => new RetryingRateLimiter(
             $app->make('cache')->driver($app['config']->get('cache.limiter')),
