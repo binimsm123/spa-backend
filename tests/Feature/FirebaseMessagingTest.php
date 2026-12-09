@@ -7,9 +7,10 @@ use App\Models\PushDevice;
 use App\Models\User;
 use App\Services\FirebaseMessaging;
 use App\Services\NotificationService;
-use Illuminate\Http\Client\Request;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Bus;
-use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
 
 it('registers a device once and only lets its current owner remove it', function (): void {
     $first = User::factory()->create();
@@ -81,45 +82,53 @@ it('queues push after commit and respects a scheduled delivery time', function (
 });
 
 it('sends an FCM HTTP v1 request and removes an unregistered device', function (): void {
-    $path = tempnam(sys_get_temp_dir(), 'fcm-test-');
+    $key = openssl_pkey_new(['private_key_bits' => 2048]);
+    openssl_pkey_export($key, $privateKey);
 
-    try {
-        $key = openssl_pkey_new(['private_key_bits' => 2048]);
-        openssl_pkey_export($key, $privateKey);
-        file_put_contents($path, json_encode([
+    config([
+        'services.fcm.enabled' => true,
+        'services.fcm.project_id' => 'test-project',
+        'firebase.default' => 'app',
+        'firebase.projects.app.credentials' => [
             'type' => 'service_account',
+            'project_id' => 'sender-project',
             'client_email' => 'sender@example.test',
             'private_key' => $privateKey,
-        ], JSON_THROW_ON_ERROR));
+        ],
+    ]);
 
-        config(['services.fcm' => ['enabled' => true, 'project_id' => 'test-project', 'credentials' => $path]]);
-        Bus::fake();
-        $user = User::factory()->create(['is_active' => true]);
-        PushDevice::register($user->getKey(), 'expired-token');
-        $device = PushDevice::query()->sole();
-        $notification = app(NotificationService::class)->notify($user, NotificationType::Announcement, 'Test notice');
+    Bus::fake();
+    $user = User::factory()->create(['is_active' => true]);
+    PushDevice::register($user->getKey(), 'expired-token');
+    $device = PushDevice::query()->sole();
+    $notification = app(NotificationService::class)->notify($user, NotificationType::Announcement, 'Test notice');
 
-        Http::fake([
-            'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'test-access-token', 'expires_in' => 3600]),
-            'https://fcm.googleapis.com/v1/projects/test-project/messages:send' => Http::response([
+    config(['firebase.projects.app.http_client_options.guzzle_middlewares' => [
+        fn (callable $handler) => function (RequestInterface $request) use ($notification) {
+            $message = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR)['message'];
+
+            expect($request->getMethod())->toBe('POST')
+                ->and((string) $request->getUri())->toBe('https://fcm.googleapis.com/v1/projects/test-project/messages:send')
+                ->and($message['token'])->toBe('expired-token')
+                ->and($message['notification']['title'])->toBe('Test notice')
+                ->and($message['data'])->toBe([
+                    'notification_id' => $notification->id,
+                    'type' => NotificationType::Announcement->value,
+                ]);
+
+            return Create::promiseFor(new Response(404, ['Content-Type' => 'application/json'], json_encode([
                 'error' => ['details' => [[
                     '@type' => 'type.googleapis.com/google.firebase.fcm.v1.FcmError',
                     'errorCode' => 'UNREGISTERED',
                 ]]],
-            ], 404),
-        ]);
+            ], JSON_THROW_ON_ERROR)));
+        },
+    ]]);
 
-        (new QueueNotificationPush($notification->id))->handle();
-        Bus::assertDispatched(SendNotificationPush::class, fn ($job) => $job->deviceId === $device->id);
+    (new QueueNotificationPush($notification->id))->handle();
+    Bus::assertDispatched(SendNotificationPush::class, fn ($job) => $job->deviceId === $device->id);
 
-        (new SendNotificationPush($notification->id, $device->id))->handle(app(FirebaseMessaging::class));
+    (new SendNotificationPush($notification->id, $device->id))->handle(app(FirebaseMessaging::class));
 
-        Http::assertSent(fn (Request $request) => $request->url() === 'https://fcm.googleapis.com/v1/projects/test-project/messages:send'
-            && $request->hasHeader('Authorization', 'Bearer test-access-token')
-            && $request['message']['token'] === 'expired-token'
-            && $request['message']['data']['notification_id'] === $notification->id);
-        expect(PushDevice::query()->count())->toBe(0);
-    } finally {
-        unlink($path);
-    }
+    expect(PushDevice::query()->count())->toBe(0);
 });
