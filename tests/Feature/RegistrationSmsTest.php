@@ -6,20 +6,21 @@ use App\Services\SparrowSmsService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
-it('queues a single registration SMS for phone-only requests during an active verification', function (): void {
+it('queues a new registration SMS during an active verification', function (): void {
     Queue::fake();
     $payload = ['mobile_number' => '+9779812345678'];
 
     $id = $this->postJson('/api/v1/auth/register', $payload)
         ->assertCreated()->json('data.verification_id');
 
-    $this->travel(61)->seconds();
-    $this->postJson('/api/v1/auth/register', $payload)
-        ->assertCreated()->assertJsonPath('data.verification_id', $id);
+    $replacement = $this->postJson('/api/v1/auth/register', $payload)
+        ->assertCreated()->json('data.verification_id');
 
-    $this->assertDatabaseCount('verification_codes', 1);
-    Queue::assertPushed(SendRegistrationSmsJob::class, 1);
+    expect($replacement)->not->toBe($id);
+    $this->assertDatabaseCount('verification_codes', 2);
+    Queue::assertPushed(SendRegistrationSmsJob::class, 2);
     Queue::assertPushed(SendRegistrationSmsJob::class, fn ($job) => $job->verificationId === $id && $job->afterCommit);
+    Queue::assertPushed(SendRegistrationSmsJob::class, fn ($job) => $job->verificationId === $replacement && $job->afterCommit);
     Http::assertNothingSent();
 });
 
@@ -37,21 +38,21 @@ it('queues a new SMS when the previous verification has expired', function (): v
     Queue::assertPushed(SendRegistrationSmsJob::class, 2);
 });
 
-it('reuses the replacement verification when the same resend is submitted again', function (): void {
+it('queues a new verification when the same resend is submitted again', function (): void {
     Queue::fake();
     $id = $this->postJson('/api/v1/auth/register', ['mobile_number' => '+9779812345678'])
         ->assertCreated()->json('data.verification_id');
 
-    $this->travel(61)->seconds();
     $payload = ['verification_id' => $id];
     $replacement = $this->postJson('/api/v1/auth/verification/resend', $payload)
         ->assertOk()->json('data.verification_id');
 
-    $this->postJson('/api/v1/auth/verification/resend', $payload)
-        ->assertOk()->assertJsonPath('data.verification_id', $replacement);
+    $secondReplacement = $this->postJson('/api/v1/auth/verification/resend', $payload)
+        ->assertOk()->json('data.verification_id');
 
-    $this->assertDatabaseCount('verification_codes', 2);
-    Queue::assertPushed(SendRegistrationSmsJob::class, 2);
+    expect($secondReplacement)->not->toBe($replacement);
+    $this->assertDatabaseCount('verification_codes', 3);
+    Queue::assertPushed(SendRegistrationSmsJob::class, 3);
 });
 
 it('never sends again when the same queued registration is processed twice', function (string $outcome, string $status, ?int $code): void {

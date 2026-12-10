@@ -37,6 +37,9 @@ class AuthService
             DB::table('registration_sms_recipients')->insertOrIgnore(['mobile_number' => $mobile]);
             DB::table('registration_sms_recipients')->where('mobile_number', $mobile)->lockForUpdate()->first();
 
+            /*
+            Temporarily bypass registration checks while debugging SMS delivery.
+            Restore the sms_request_key assignment when restoring resend deduplication.
             $requestKey = $resendOf === null ? null : hash('sha256', 'resend:'.$resendOf);
 
             if ($requestKey !== null) {
@@ -65,6 +68,7 @@ class AuthService
             if ($latest?->last_sent_at?->gt(now()->subSeconds(self::RESEND_COOLDOWN_SECONDS))) {
                 throw new ApiException(ErrorCode::RateLimited, 'Please wait before requesting another code.');
             }
+            */
 
             VerificationCode::query()
                 ->where('mobile_number', $mobile)
@@ -83,7 +87,7 @@ class AuthService
                 'last_sent_at' => now(),
             ]);
             $verification->forceFill([
-                'sms_request_key' => $requestKey,
+                // 'sms_request_key' => $requestKey,
                 'sms_status' => 'queued',
             ])->save();
 

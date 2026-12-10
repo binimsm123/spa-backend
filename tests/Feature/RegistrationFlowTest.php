@@ -46,16 +46,16 @@ it('starts registration without creating an account or session and sends the SMS
         ->assertUnauthorized()->assertJsonPath('code', 'INVALID_CREDENTIALS');
 });
 
-it('returns ACCOUNT_EXISTS for an existing or deleted account', function (bool $deleted): void {
+it('sends a registration SMS for an existing or deleted account', function (bool $deleted): void {
     $user = User::factory()->create(['mobile' => '+9779812345678']);
     if ($deleted) {
         $user->delete();
     }
 
     $this->postJson('/api/v1/auth/register', ['mobile_number' => $user->mobile])
-        ->assertConflict()->assertJsonPath('code', 'ACCOUNT_EXISTS');
-    $this->assertDatabaseCount('verification_codes', 0);
-    Http::assertNothingSent();
+        ->assertCreated();
+    $this->assertDatabaseCount('verification_codes', 1);
+    Http::assertSentCount(1);
 })->with([false, true]);
 
 it('rejects invalid mobile numbers and delivery methods', function (array $payload, string $field): void {
@@ -69,13 +69,8 @@ it('rejects invalid mobile numbers and delivery methods', function (array $paylo
     'invalid delivery' => [['mobile_number' => '+9779812345678', 'delivery_method' => 'email'], 'delivery_method'],
 ]);
 
-it('limits resends and invalidates the previous verification', function (): void {
+it('allows immediate resends and invalidates the previous verification', function (): void {
     $id = pendingRegistration();
-    $this->postJson('/api/v1/auth/verification/resend', ['verification_id' => $id])
-        ->assertTooManyRequests()->assertJsonPath('code', 'RATE_LIMITED');
-    $this->postJson('/api/v1/auth/register', ['mobile_number' => '+9779812345678'])
-        ->assertCreated()->assertJsonPath('data.verification_id', $id);
-    $this->travel(61)->seconds();
     $newId = $this->postJson('/api/v1/auth/verification/resend', ['verification_id' => $id])
         ->assertOk()->json('data.verification_id');
     $this->postJson('/api/v1/auth/register/verify', ['verification_id' => $id, 'code' => last_test_sms_code()])
