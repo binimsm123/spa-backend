@@ -11,7 +11,7 @@ it('matches the collection contract for account creation', function (): void {
 
     $response->assertCreated()
         ->assertJsonPath('success', true)
-        ->assertJsonPath('message', 'Verification code sent.')
+        ->assertJsonPath('message', 'Verification request accepted.')
         ->assertJsonPath('data.masked_destination', '+977 98******78')
         ->assertJsonPath('data.expires_in', 600)
         ->assertJsonStructure([

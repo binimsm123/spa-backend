@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Enums\VerificationType;
+use App\Jobs\SendRegistrationSmsJob;
 use App\Jobs\SendVerificationCodeJob;
 use App\Models\ReferralCode;
 use App\Models\RefreshToken;
@@ -24,17 +25,27 @@ class AuthService
 
     public function __construct(
         private readonly NotificationService $notifications,
-        private readonly SparrowSmsService $sms,
     ) {}
 
     // -------------------------------------------------------------------------
     // Registration + verification
     // -------------------------------------------------------------------------
 
-    public function register(array $data): VerificationCode
+    public function register(string $mobile, ?string $resendOf = null): VerificationCode
     {
-        return DB::transaction(function () use ($data): VerificationCode {
-            $mobile = $data['mobile_number'];
+        return DB::transaction(function () use ($mobile, $resendOf): VerificationCode {
+            DB::table('registration_sms_recipients')->insertOrIgnore(['mobile_number' => $mobile]);
+            DB::table('registration_sms_recipients')->where('mobile_number', $mobile)->lockForUpdate()->first();
+
+            $requestKey = $resendOf === null ? null : hash('sha256', 'resend:'.$resendOf);
+
+            if ($requestKey !== null) {
+                $existing = VerificationCode::query()->where('sms_request_key', $requestKey)->first();
+                if ($existing !== null) {
+                    return $existing;
+                }
+            }
+
             $this->ensureAccountDoesNotExist($mobile);
 
             $latest = VerificationCode::query()
@@ -42,6 +53,14 @@ class AuthService
                 ->where('type', VerificationType::Registration->value)
                 ->orderByDesc('created_at')->orderByDesc('id')
                 ->lockForUpdate()->first();
+
+            if ($resendOf === null && $latest !== null && $latest->consumed_at === null && $latest->expires_at->isFuture()) {
+                return $latest;
+            }
+
+            if ($resendOf !== null && ($latest?->getKey() !== $resendOf || $latest->consumed_at !== null)) {
+                throw new ApiException(ErrorCode::VerificationNotFound, 'No active registration verification was found.');
+            }
 
             if ($latest?->last_sent_at?->gt(now()->subSeconds(self::RESEND_COOLDOWN_SECONDS))) {
                 throw new ApiException(ErrorCode::RateLimited, 'Please wait before requesting another code.');
@@ -54,8 +73,7 @@ class AuthService
 
             $code = app()->environment(['local', 'testing'])
                 ? (string) config('spa.auth.static_verification_code', '1234')
-                : (string) '1234';
-                // : (string) random_int(1000, 9999);
+                : (string) random_int(1000, 9999);
 
             $verification = VerificationCode::query()->create([
                 'mobile_number' => $mobile,
@@ -64,8 +82,12 @@ class AuthService
                 'expires_at' => now()->addMinutes(self::CODE_TTL_MINUTES),
                 'last_sent_at' => now(),
             ]);
+            $verification->forceFill([
+                'sms_request_key' => $requestKey,
+                'sms_status' => 'queued',
+            ])->save();
 
-            SendVerificationCodeJob::dispatch($mobile, $this->verificationMessage($code, VerificationType::Registration))->afterCommit();
+            SendRegistrationSmsJob::dispatch($verification->getKey())->afterCommit();
 
             return $verification;
         }, 3);
@@ -172,14 +194,13 @@ class AuthService
         $verification = VerificationCode::query()
             ->whereKey($verificationId)
             ->where('type', VerificationType::Registration->value)
-            ->whereNull('user_id')->whereNotNull('mobile_number')
-            ->whereNull('consumed_at')->first();
+            ->whereNotNull('mobile_number')->first();
 
         if ($verification === null) {
             throw new ApiException(ErrorCode::VerificationNotFound, 'No active registration verification was found.');
         }
 
-        return $this->register(['mobile_number' => $verification->mobile_number]);
+        return $this->register($verification->mobile_number, resendOf: $verificationId);
     }
 
     private function ensureAccountDoesNotExist(string $mobile): void
@@ -443,13 +464,13 @@ class AuthService
                 'last_sent_at' => now(),
             ]);
 
-            SendVerificationCodeJob::dispatch($user->mobile, $this->verificationMessage($code, $type))->afterCommit();
+            SendVerificationCodeJob::dispatch($user->mobile, self::verificationMessage($code, $type))->afterCommit();
 
             return $verification;
         }, 3);
     }
 
-    private function verificationMessage(string $code, VerificationType $type): string
+    public static function verificationMessage(string $code, VerificationType $type): string
     {
         return match ($type) {
             VerificationType::PasswordReset => "Your SPA password reset code is {$code}. It expires in 10 minutes.",

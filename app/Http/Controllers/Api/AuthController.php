@@ -36,7 +36,7 @@ class AuthController extends Controller
     public function register(RegisterRequest $request): JsonResponse
     {
         $data = $request->validated();
-        $verification = $this->auth->register($data);
+        $verification = $this->auth->register($data['mobile_number']);
 
         return $this->success(
             [
@@ -45,7 +45,7 @@ class AuthController extends Controller
                 'masked_destination' => $this->maskMobile($verification->mobile_number),
                 'expires_in' => max(0, (int) ceil(now()->diffInSeconds($verification->expires_at, false))),
             ],
-            'Verification code sent.',
+            'Verification request accepted.',
             Response::HTTP_CREATED,
         );
     }
@@ -77,7 +77,7 @@ class AuthController extends Controller
             'verification_id' => $verification->getKey(),
             'expires_in' => max(0, (int) now()->diffInSeconds($verification->expires_at, false)),
             'resend_available_in' => 60,
-        ], 'A new verification code was sent.');
+        ], 'Verification resend request accepted.');
     }
 
     public function login(LoginRequest $request): JsonResponse

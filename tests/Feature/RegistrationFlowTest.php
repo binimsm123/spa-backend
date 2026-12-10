@@ -74,7 +74,7 @@ it('limits resends and invalidates the previous verification', function (): void
     $this->postJson('/api/v1/auth/verification/resend', ['verification_id' => $id])
         ->assertTooManyRequests()->assertJsonPath('code', 'RATE_LIMITED');
     $this->postJson('/api/v1/auth/register', ['mobile_number' => '+9779812345678'])
-        ->assertTooManyRequests()->assertJsonPath('code', 'RATE_LIMITED');
+        ->assertCreated()->assertJsonPath('data.verification_id', $id);
     $this->travel(61)->seconds();
     $newId = $this->postJson('/api/v1/auth/verification/resend', ['verification_id' => $id])
         ->assertOk()->json('data.verification_id');
