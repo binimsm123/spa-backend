@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\VerificationCode;
 use App\Support\ApiException;
 use App\Support\ErrorCode;
+use App\Support\NepaliMobile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -33,6 +34,8 @@ class AuthService
 
     public function register(string $mobile, ?string $resendOf = null): VerificationCode
     {
+        $mobile = NepaliMobile::canonical($mobile);
+
         return DB::transaction(function () use ($mobile, $resendOf): VerificationCode {
             DB::table('registration_sms_recipients')->insertOrIgnore(['mobile_number' => $mobile]);
             DB::table('registration_sms_recipients')->where('mobile_number', $mobile)->lockForUpdate()->first();
@@ -71,7 +74,7 @@ class AuthService
             */
 
             VerificationCode::query()
-                ->where('mobile_number', $mobile)
+                ->whereIn('mobile_number', NepaliMobile::storedForms($mobile))
                 ->where('type', VerificationType::Registration->value)
                 ->update(['consumed_at' => now(), 'registration_token_hash' => null]);
 
@@ -159,7 +162,7 @@ class AuthService
                 throw new ApiException(ErrorCode::InvalidRegistrationToken, 'Registration token is invalid or expired.');
             }
 
-            $mobile = $verification->mobile_number;
+            $mobile = NepaliMobile::canonical($verification->mobile_number);
             $this->ensureAccountDoesNotExist($mobile);
             $referral = filled($data['referral_code'] ?? null)
                 ? $this->validateReferralCode($data['referral_code'], $mobile)
@@ -209,7 +212,7 @@ class AuthService
 
     private function ensureAccountDoesNotExist(string $mobile): void
     {
-        if (User::withTrashed()->where('mobile', $mobile)->exists()) {
+        if (User::withTrashed()->whereIn('mobile', NepaliMobile::storedForms($mobile))->exists()) {
             throw new ApiException(ErrorCode::AccountExists, 'An account with this mobile number already exists.');
         }
     }
@@ -218,15 +221,14 @@ class AuthService
     // Login / refresh / logout
     // -------------------------------------------------------------------------
 
-    public function login(string $identifier, string $password): array
+    public function login(string $identifier, string $password, bool $byMobile): array
     {
-        $field = filter_var($identifier, FILTER_VALIDATE_EMAIL) !== false ? 'email' : 'mobile';
-
-        /** @var User|null $user */
-        $user = User::where($field, $identifier)->first();
+        $user = $byMobile
+            ? $this->findMobileAccount($identifier, preferExactMatch: true)
+            : User::where('email', $identifier)->first();
 
         if ($user === null || ! Hash::check($password, $user->password)) {
-            throw new ApiException(ErrorCode::InvalidCredentials, $field === 'email' ? 'Invalid email or password.' : 'Invalid mobile number or password.');
+            throw new ApiException(ErrorCode::InvalidCredentials, $byMobile ? 'Invalid mobile number or password.' : 'Invalid email or password.');
         }
 
         if (! $user->is_active) {
@@ -346,9 +348,21 @@ class AuthService
     // Password reset
     // -------------------------------------------------------------------------
 
+    private function findMobileAccount(string $mobile, bool $preferExactMatch = false): ?User
+    {
+        $matches = User::whereIn('mobile', NepaliMobile::storedForms($mobile))->get();
+
+        if ($matches->count() === 1) {
+            return $matches->first();
+        }
+
+        // Keep existing sign-ins usable if the two spellings belong to different accounts.
+        return $preferExactMatch ? $matches->firstWhere('mobile', '===', $mobile) : null;
+    }
+
     public function sendPasswordResetCode(string $mobileNumber): ?VerificationCode
     {
-        $user = User::where('mobile', $mobileNumber)->first();
+        $user = $this->findMobileAccount($mobileNumber);
 
         // Never reveal whether the account exists.
         if ($user === null) {

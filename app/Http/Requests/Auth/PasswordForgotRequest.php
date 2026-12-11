@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Auth;
 
+use App\Support\NepaliMobile;
 use Illuminate\Foundation\Http\FormRequest;
 
 class PasswordForgotRequest extends FormRequest
@@ -14,8 +15,13 @@ class PasswordForgotRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'mobile_number' => ['required', 'string'],
+            'mobile_number' => ['required', 'string', 'regex:'.NepaliMobile::PATTERN],
             'delivery_method' => ['sometimes', 'in:sms'],
         ];
+    }
+
+    public function messages(): array
+    {
+        return ['mobile_number.regex' => NepaliMobile::MESSAGE];
     }
 }

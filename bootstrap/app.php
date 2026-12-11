@@ -9,6 +9,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Middleware\PermissionMiddleware;
 use Spatie\Permission\Middleware\RoleMiddleware;
@@ -44,6 +45,16 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        $exceptions->report(function (ApiException $e): ?bool {
+            if ($e->errorCode === ErrorCode::InvalidCredentials) {
+                Log::notice('auth.invalid_credentials');
+
+                return false;
+            }
+
+            return null;
+        });
 
         $exceptions->render(function (ApiException $e, Request $request) {
             return response()->json($e->toResponse(), $e->status());

@@ -65,9 +65,20 @@ it('rejects invalid mobile numbers and delivery methods', function (array $paylo
     $this->assertDatabaseCount('verification_codes', 0);
     Http::assertNothingSent();
 })->with([
-    'invalid mobile' => [['mobile_number' => '9812345678'], 'mobile_number'],
+    'invalid mobile' => [['mobile_number' => '981234567'], 'mobile_number'],
     'invalid delivery' => [['mobile_number' => '+9779812345678', 'delivery_method' => 'email'], 'delivery_method'],
 ]);
+
+it('rejects creating an international-format account when a local-format account exists', function (): void {
+    User::factory()->create(['mobile' => '9812345678']);
+    $token = verifiedRegistration();
+
+    $this->postJson('/api/v1/auth/register/complete', completionPayload($token))
+        ->assertConflict()->assertJsonPath('code', 'ACCOUNT_EXISTS');
+
+    $this->assertDatabaseCount('users', 1);
+    $this->assertDatabaseCount('personal_access_tokens', 0);
+});
 
 it('allows immediate resends and invalidates the previous verification', function (): void {
     $id = pendingRegistration();

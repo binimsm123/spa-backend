@@ -6,18 +6,21 @@ use App\Services\SparrowSmsService;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
-it('queues a new registration SMS during an active verification', function (): void {
+it('uses the same registration recipient for local and international input', function (): void {
     Queue::fake();
     $payload = ['mobile_number' => '+9779812345678'];
 
     $id = $this->postJson('/api/v1/auth/register', $payload)
         ->assertCreated()->json('data.verification_id');
 
-    $replacement = $this->postJson('/api/v1/auth/register', $payload)
+    $replacement = $this->postJson('/api/v1/auth/register', ['mobile_number' => '9812345678'])
         ->assertCreated()->json('data.verification_id');
 
     expect($replacement)->not->toBe($id);
+    $this->assertDatabaseCount('registration_sms_recipients', 1);
     $this->assertDatabaseCount('verification_codes', 2);
+    expect(VerificationCode::findOrFail($id)->consumed_at)->not->toBeNull();
+    expect(VerificationCode::findOrFail($replacement)->mobile_number)->toBe('+9779812345678');
     Queue::assertPushed(SendRegistrationSmsJob::class, 2);
     Queue::assertPushed(SendRegistrationSmsJob::class, fn ($job) => $job->verificationId === $id && $job->afterCommit);
     Queue::assertPushed(SendRegistrationSmsJob::class, fn ($job) => $job->verificationId === $replacement && $job->afterCommit);

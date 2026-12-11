@@ -1,6 +1,8 @@
 <?php
 
 use App\Models\User;
+use App\Models\VerificationCode;
+use Illuminate\Support\Facades\Log;
 
 it('allows login with email or phone for each role', function (string $role, string $field): void {
     $user = User::factory()->create(['mobile_verified_at' => now(), 'is_active' => true]);
@@ -33,6 +35,70 @@ it('rejects incorrect email credentials with 401 without creating tokens', funct
         ->assertJsonPath('message', 'Invalid email or password.');
     $this->assertDatabaseCount('personal_access_tokens', 0);
 })->with([false, true]);
+
+it('accepts either mobile format for sign-in and password recovery', function (string $stored, string $submitted): void {
+    $user = User::factory()->create(['mobile' => $stored, 'mobile_verified_at' => now()]);
+
+    $this->postJson('/api/v1/auth/login', [
+        'mobile_number' => $submitted,
+        'password' => 'password',
+    ])->assertOk()->assertJsonPath('data.user.id', $user->id);
+
+    $resetId = $this->postJson('/api/v1/auth/password/forgot', ['mobile_number' => $submitted])
+        ->assertOk()->json('data.reset_id');
+
+    expect(VerificationCode::findOrFail($resetId)->user_id)->toBe($user->id);
+})->with([
+    'legacy local storage' => ['9812345678', '+9779812345678'],
+    'international storage' => ['+9779812345678', '9812345678'],
+]);
+
+it('preserves exact sign-in and refuses to reset either account when mobile formats collide', function (): void {
+    $users = [];
+    foreach (['9812345678', '+9779812345678'] as $mobile) {
+        $users[] = User::factory()->create(['mobile' => $mobile, 'mobile_verified_at' => now()]);
+    }
+
+    foreach ($users as $user) {
+        $this->postJson('/api/v1/auth/login', [
+            'mobile_number' => $user->mobile,
+            'password' => 'password',
+        ])->assertOk()->assertJsonPath('data.user.id', $user->id);
+    }
+
+    foreach (['9812345678', '+9779812345678'] as $mobile) {
+        $this->postJson('/api/v1/auth/password/forgot', ['mobile_number' => $mobile])
+            ->assertOk()->assertJsonPath('data.reset_id', null);
+    }
+
+    $this->assertDatabaseCount('verification_codes', 0);
+});
+
+it('stores registration verifications in international format', function (): void {
+    $id = $this->postJson('/api/v1/auth/register', ['mobile_number' => '9812345678'])
+        ->assertCreated()->json('data.verification_id');
+
+    expect(VerificationCode::findOrFail($id)->mobile_number)->toBe('+9779812345678');
+});
+
+it('rejects the same malformed number across mobile auth entry points', function (string $endpoint): void {
+    $this->postJson('/api/v1/auth/'.$endpoint, [
+        'mobile_number' => '+977981234567',
+        'password' => 'password',
+    ])->assertUnprocessable()->assertJsonValidationErrors('mobile_number');
+})->with(['register', 'login', 'password/forgot']);
+
+it('records invalid credentials without reporting an exception', function (): void {
+    Log::spy();
+
+    $this->postJson('/api/v1/auth/login', [
+        'mobile_number' => '9812345678',
+        'password' => 'wrong-password',
+    ])->assertUnauthorized()->assertJsonPath('code', 'INVALID_CREDENTIALS');
+
+    Log::shouldHaveReceived('notice')->with('auth.invalid_credentials')->once();
+    Log::shouldNotHaveReceived('error');
+});
 
 it('retains account status and mobile verification checks during email login', function (bool $active, bool $verified, string $code): void {
     $user = User::factory()->create(['is_active' => $active, 'mobile_verified_at' => $verified ? now() : null]);

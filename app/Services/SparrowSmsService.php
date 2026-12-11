@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Support\NepaliMobile;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
@@ -10,9 +11,9 @@ class SparrowSmsService
     /** @return array{status: 'accepted'|'rejected'|'unknown', code: ?int, reason: ?string} */
     public function send(string $mobile, string $message): array
     {
-        $recipient = preg_replace('/^\+977/', '', trim($mobile));
+        $recipient = NepaliMobile::local(trim($mobile));
 
-        if (! preg_match('/^9[0-9]{9}$/D', $recipient)) {
+        if ($recipient === null) {
             return ['status' => 'rejected', 'code' => null, 'reason' => 'invalid_recipient'];
         }
 

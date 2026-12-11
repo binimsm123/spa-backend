@@ -82,9 +82,11 @@ class AuthController extends Controller
 
     public function login(LoginRequest $request): JsonResponse
     {
+        $mobile = $request->validated('mobile_number');
         $tokens = $this->auth->login(
-            $request->validated('mobile_number') ?? $request->validated('email'),
+            $mobile ?? $request->validated('email'),
             $request->validated('password'),
+            byMobile: $mobile !== null,
         );
 
         return $this->success($this->tokenPayload($tokens, true), 'Logged in successfully.');
