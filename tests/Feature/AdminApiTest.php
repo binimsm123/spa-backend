@@ -12,6 +12,7 @@ use App\Support\AuditLogger;
 use App\Support\BusinessOwnerIdentity;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
 
 it('lets admins update business details and upload KYC documents', function (): void {
     Storage::fake('local');
@@ -229,11 +230,11 @@ it('rejects deleting the signed-in admin, a non-admin target, or the last active
     $this->deleteJson('/api/v1/admin/admin-users/'.$admin->id)->assertConflict();
 
     $operator = User::factory()->create();
-    $operator->givePermissionTo('admin.dashboard.view', 'admin.users.manage');
     $this->deleteJson('/api/v1/admin/admin-users/'.$operator->id)->assertNotFound();
 
+    $operator->givePermissionTo('admin.dashboard.view', 'admin.users.manage');
     $this->actingAs($operator, 'sanctum')->deleteJson('/api/v1/admin/admin-users/'.$admin->id)
-        ->assertConflict();
+        ->assertForbidden();
     $this->assertNotSoftDeleted($admin);
 });
 
@@ -327,7 +328,7 @@ it('moderates reviews by hiding and restoring', function (): void {
     ]);
 
     [$otherBusiness] = createBusinessWithService();
-    $staff = User::factory()->create(["display_name" => "Assigned Therapist"]);
+    $staff = User::factory()->create(['display_name' => 'Assigned Therapist']);
     $booking->assignedStaffMembers()->attach($staff);
     $booking->items()->create([
         'service_id' => $service->getKey(),
@@ -508,4 +509,115 @@ it('lets admins replace a customer photo without updating other profile fields',
     $response->assertJsonPath('data.avatar_url', url('storage/'.$customer->image));
     $this->getJson("/api/v1/admin/users/{$customer->getKey()}")->assertOk()
         ->assertJsonPath('data.avatar_url', url('storage/'.$customer->image));
+});
+
+it('creates and provisions a restricted admin role and applies permission changes', function (): void {
+    $superadmin = actingAsSuperadmin();
+
+    $role = $this->postJson('/api/v1/admin/roles', [
+        'name' => 'booking-desk',
+        'permissions' => ['admin.bookings.manage'],
+    ])->assertCreated()->assertJsonPath('data.name', 'platform-booking-desk')->json('data');
+
+    $this->getJson('/api/v1/admin/roles')->assertOk()
+        ->assertJsonPath('data.roles.0.id', $role['id']);
+
+    $accountId = $this->postJson('/api/v1/admin/admin-users', [
+        'display_name' => 'Booking desk',
+        'email' => 'booking-desk@example.test',
+        'mobile_number' => '9812345678',
+        'password' => 'BookingDesk2026!',
+        'roles' => [$role['name']],
+    ])->assertCreated()->assertJsonPath('data.roles', [$role['name']])->json('data.id');
+
+    $this->getJson('/api/v1/admin/admin-users?q=booking-desk')->assertOk()->assertJsonPath('data.items.0.id', $accountId);
+    $account = User::findOrFail($accountId);
+    $this->actingAs($account, 'sanctum');
+    $this->getJson('/api/v1/users/me')->assertOk()
+        ->assertJsonPath('data.is_active', true)
+        ->assertJsonPath('data.admin_permissions', [
+            'admin.bookings.manage',
+            'admin.dashboard.view',
+        ]);
+    $this->getJson('/api/v1/admin/bookings')->assertOk();
+    $this->getJson('/api/v1/admin/payments')->assertForbidden();
+    $this->getJson('/api/v1/admin/roles')->assertForbidden();
+    $this->getJson('/api/v1/admin/dashboard')->assertOk()
+        ->assertJsonStructure(['data' => ['bookings']])
+        ->assertJsonMissingPath('data.payments')
+        ->assertJsonMissingPath('data.customers');
+
+    $this->actingAs($superadmin, 'sanctum')->patchJson('/api/v1/admin/roles/'.$role['id'], [
+        'permissions' => ['admin.payments.manage'],
+    ])->assertOk()->assertJsonPath('data.permissions', ['admin.payments.manage']);
+
+    $this->actingAs($account->fresh(), 'sanctum');
+    $this->getJson('/api/v1/admin/bookings')->assertForbidden();
+    $this->getJson('/api/v1/admin/payments')->assertOk();
+});
+
+it('limits role assignment to superadmins and preserves other account roles', function (): void {
+    $superadmin = actingAsSuperadmin();
+    $operator = User::factory()->create();
+    $operator->givePermissionTo('admin.dashboard.view', 'admin.users.manage');
+    $customer = User::factory()->create()->assignRole('customer');
+
+    $this->postJson('/api/v1/admin/roles', [
+        'name' => 'customer-support',
+        'permissions' => ['admin.users.manage'],
+    ])->assertCreated();
+
+    $payload = ['roles' => ['platform-customer-support']];
+    $url = '/api/v1/admin/users/'.$customer->id.'/roles';
+    $this->actingAs($operator, 'sanctum')->patchJson($url, $payload)->assertForbidden();
+
+    $this->actingAs($superadmin, 'sanctum');
+    $this->patchJson($url, $payload)->assertOk()->assertJsonPath('data.roles.1', 'platform-customer-support');
+    expect($customer->fresh()->hasRole('customer'))->toBeTrue();
+    $this->patchJson('/api/v1/admin/users/'.$superadmin->id.'/roles', $payload)->assertForbidden();
+    $this->patchJson($url, ['roles' => []])->assertOk()->assertJsonPath('data.roles', ['customer']);
+    $this->actingAs($customer->fresh(), 'sanctum')->getJson('/api/v1/admin/customers')->assertForbidden();
+});
+
+it('keeps unrelated menu permissions separate', function (): void {
+    $operator = User::factory()->create();
+    $operator->givePermissionTo('admin.dashboard.view', 'admin.offers.manage', 'admin.banners.manage', 'admin.announcements.send');
+    [$business] = createBusinessWithService();
+    $this->actingAs($operator, 'sanctum');
+
+    $this->getJson('/api/v1/admin/offers/businesses')->assertOk();
+    $this->getJson('/api/v1/admin/offers/businesses/'.$business->id.'/services')->assertOk();
+    $this->getJson('/api/v1/admin/businesses')->assertForbidden();
+    $this->getJson('/api/v1/admin/home-banners')->assertOk();
+    $this->getJson('/api/v1/admin/categories')->assertForbidden();
+    $this->getJson('/api/v1/admin/notifications')->assertForbidden();
+    $this->postJson('/api/v1/admin/announcements', ['title' => 'Notice', 'body' => 'Test announcement'])->assertCreated();
+});
+
+it('requires extra permission to verify a business', function (): void {
+    $operator = User::factory()->create();
+    $operator->givePermissionTo('admin.dashboard.view', 'admin.businesses.manage');
+    [$business] = createBusinessWithService();
+    $business->forceFill(['status' => 'pending', 'is_verified' => false])->save();
+
+    $this->actingAs($operator, 'sanctum')->patchJson('/api/v1/admin/businesses/'.$business->id.'/state', [
+        'action' => 'verify',
+    ])->assertForbidden();
+    expect($business->fresh()->is_verified)->toBeFalse();
+});
+
+it('preserves existing catalog and notification access during the menu permission migration', function (): void {
+    $migration = require database_path('migrations/2026_12_15_120720_add_admin_menu_permissions.php');
+    $migration->down();
+
+    $catalogRole = Role::create(['name' => 'platform-catalog', 'guard_name' => User::PERMISSION_GUARD]);
+    $catalogRole->givePermissionTo('admin.catalog.manage');
+    $operator = User::factory()->create()->assignRole($catalogRole);
+    $operator->givePermissionTo('admin.notifications.manage');
+
+    $migration->up();
+
+    $operator = $operator->fresh();
+    expect($operator->can('admin.banners.manage'))->toBeTrue()
+        ->and($operator->hasDirectPermission('admin.announcements.send'))->toBeTrue();
 });

@@ -270,11 +270,13 @@ class AdminBusinessController extends Controller
     public function changeState(BusinessStateRequest $request, Business $business): JsonResponse
     {
         $data = $request->validated();
-        if (in_array($data['action'], ['verify', 'reject'], true) && BusinessOnboarding::where('business_id', $business->id)->exists()) {
+        if (in_array($data['action'], ['verify', 'reject'], true)) {
             abort_unless($request->user()->can('admin.businesses.verify'), 403);
-            app(BusinessOnboardingService::class)->review($request->user(), $business, $data['action'], $data['reason'] ?? null);
+            if (BusinessOnboarding::where('business_id', $business->id)->exists()) {
+                app(BusinessOnboardingService::class)->review($request->user(), $business, $data['action'], $data['reason'] ?? null);
 
-            return $this->resource(BusinessResource::make($business->refresh()), 'Business updated.');
+                return $this->resource(BusinessResource::make($business->refresh()), 'Business updated.');
+            }
         }
         $before = $business->only(['status', 'is_verified', 'is_online']);
 

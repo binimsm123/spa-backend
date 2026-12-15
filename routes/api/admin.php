@@ -20,16 +20,23 @@ use Illuminate\Support\Facades\Route;
 Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard.view'])->prefix('admin')->group(function (): void {
     Route::get('dashboard', [AdminDashboardController::class, 'overview']);
 
+    Route::middleware(['role:superadmin', 'permission:admin.roles.manage'])->group(function (): void {
+        Route::get('roles', [AdminUserController::class, 'roles']);
+        Route::post('roles', [AdminUserController::class, 'saveRole']);
+        Route::patch('roles/{role}', [AdminUserController::class, 'saveRole'])->whereNumber('role');
+        Route::get('admin-users', [AdminUserController::class, 'admins']);
+        Route::post('admin-users', [AdminUserController::class, 'storeAdmin']);
+        Route::delete('admin-users/{user}', [AdminUserController::class, 'destroyAdmin'])->whereUlid('user');
+        Route::patch('users/{user}/roles', [AdminUserController::class, 'setRoles'])->whereUlid('user');
+    });
+
     // Users
     Route::middleware('permission:admin.users.manage')->group(function (): void {
-        Route::get('admin-users', [AdminUserController::class, 'admins']);
-        Route::delete('admin-users/{user}', [AdminUserController::class, 'destroyAdmin'])->whereUlid('user');
         Route::get('customers', [AdminUserController::class, 'customers']);
         Route::get('users', [AdminUserController::class, 'index']);
         Route::get('users/{user}', [AdminUserController::class, 'show'])->whereUlid('user');
         Route::put('customers/{user}/avatar', [AdminUserController::class, 'updateCustomerAvatar'])->whereUlid('user');
         Route::patch('users/{user}/status', [AdminUserController::class, 'setEnabled'])->whereUlid('user');
-        Route::patch('users/{user}/roles', [AdminUserController::class, 'setRoles'])->whereUlid('user');
     });
 
     // Businesses
@@ -50,14 +57,17 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::patch('businesses/{business}/state', [AdminBusinessController::class, 'changeState'])->whereUlid('business');
     });
 
-    // Catalog
-    Route::middleware('permission:admin.catalog.manage')->group(function (): void {
+    Route::middleware('permission:admin.banners.manage')->group(function (): void {
         Route::get('home-banners', [AdminHomeBannerController::class, 'index']);
         Route::post('home-banners', [AdminHomeBannerController::class, 'store']);
         Route::get('home-banners/{homeBanner}', [AdminHomeBannerController::class, 'show'])->whereNumber('homeBanner');
         Route::patch('home-banners/{homeBanner}', [AdminHomeBannerController::class, 'update'])->whereNumber('homeBanner');
         Route::patch('home-banners/{homeBanner}/visibility', [AdminHomeBannerController::class, 'visibility'])->whereNumber('homeBanner');
         Route::delete('home-banners/{homeBanner}', [AdminHomeBannerController::class, 'destroy'])->whereNumber('homeBanner');
+    });
+
+    // Catalog
+    Route::middleware('permission:admin.catalog.manage')->group(function (): void {
         Route::get('catalog/businesses', [AdminBookingController::class, 'businesses']);
         Route::get('categories', [AdminCatalogController::class, 'categories']);
         Route::post('categories', [AdminCatalogController::class, 'storeCategory']);
@@ -94,6 +104,8 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
 
     // Offers
     Route::middleware('permission:admin.offers.manage')->group(function (): void {
+        Route::get('offers/businesses', [AdminBookingController::class, 'businesses']);
+        Route::get('offers/businesses/{business}/services', [AdminOfferController::class, 'services'])->whereUlid('business');
         Route::get('offers', [AdminOfferController::class, 'index']);
         Route::post('offers', [AdminOfferController::class, 'store']);
         Route::patch('offers/{offer}', [AdminOfferController::class, 'update'])->whereUlid('offer');
@@ -121,8 +133,8 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
     Route::middleware('permission:admin.notifications.manage')->group(function (): void {
         Route::get('notifications', [AdminNotificationController::class, 'index']);
         Route::patch('notifications/{notification}/read', [AdminNotificationController::class, 'markRead'])->whereUlid('notification');
-        Route::post('announcements', [AdminNotificationController::class, 'announce']);
     });
+    Route::middleware('permission:admin.announcements.send')->post('announcements', [AdminNotificationController::class, 'announce']);
 
     // Reports
     Route::middleware('permission:admin.reports.view')->prefix('reports')->group(function (): void {

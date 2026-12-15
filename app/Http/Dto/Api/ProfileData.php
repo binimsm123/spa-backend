@@ -12,6 +12,7 @@ final readonly class ProfileData
     {
         return [
             'id' => $this->user->getKey(),
+            'is_active' => (bool) $this->user->is_active,
             'display_name' => $this->user->display_name,
             'address' => $this->user->address,
             'city' => $this->user->city,

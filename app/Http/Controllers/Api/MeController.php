@@ -28,7 +28,17 @@ class MeController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        return $this->success((new ProfileData($request->user()))->toArray(), 'Profile loaded.');
+        $user = $request->user();
+        $permissions = $user->getAllPermissions()->pluck('name')
+            ->filter(fn (string $name): bool => str_starts_with($name, 'admin.'))
+            ->reject(fn (string $name): bool => $name === 'admin.roles.manage' && ! $user->hasRole('superadmin'))
+            ->sort()->values()->all();
+
+        return $this->success([
+            ...(new ProfileData($user))->toArray(),
+            'roles' => $user->getRoleNames()->values()->all(),
+            'admin_permissions' => $permissions,
+        ], 'Profile loaded.')->header('Cache-Control', 'private, no-store');
     }
 
     public function destroyMe(Request $request, AuthService $auth): JsonResponse

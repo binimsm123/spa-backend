@@ -10,12 +10,14 @@
     "packages": [
         "spatie/laravel-permission"
     ],
-    "sail": false,
+    "sail": true,
     "skills": [
         "infer-conventions",
         "deploying-to-cloud",
         "laravel-best-practices",
         "testing-best-practices",
+        "configuring-horizon",
+        "telescope-debugging",
         "tailwindcss-development",
         "laravel-permission-development"
     ]

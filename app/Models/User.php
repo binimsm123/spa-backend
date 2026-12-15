@@ -19,6 +19,10 @@ class User extends Authenticatable
 {
     use BaseNotifiable, HasApiTokens, HasFactory, HasRoles, HasUlid, SoftDeletes;
 
+    public const PERMISSION_GUARD = 'web';
+
+    protected string $guard_name = self::PERMISSION_GUARD;
+
     public const KYC_DOCUMENT_TYPES = [
         'pan',
         'citizenship_front',

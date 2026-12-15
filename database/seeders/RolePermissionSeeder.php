@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Models\User;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -40,12 +41,14 @@ class RolePermissionSeeder extends Seeder
         'admin.businesses.manage',
         'admin.businesses.verify',
         'admin.catalog.manage',
+        'admin.banners.manage',
         'admin.bookings.manage',
         'admin.payments.manage',
         'admin.offers.manage',
         'admin.rewards.manage',
         'admin.reviews.moderate',
         'admin.notifications.manage',
+        'admin.announcements.send',
         'admin.reports.view',
         'admin.audit.view',
         'admin.roles.manage',
@@ -81,7 +84,7 @@ class RolePermissionSeeder extends Seeder
 
         // Roles/permissions live on the default guard (web); Sanctum only
         // handles authentication, Spatie handles authorization on the model.
-        $guard = config('auth.defaults.guard', 'web');
+        $guard = User::PERMISSION_GUARD;
 
         foreach (self::PERMISSIONS as $permission) {
             Permission::findOrCreate($permission, $guard);

@@ -5,13 +5,16 @@ namespace App\Http\Controllers\Api\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\UpsertAdminOfferRequest;
 use App\Http\Resources\AdminOfferResource;
+use App\Models\Business;
 use App\Models\Offer;
+use App\Models\Service;
 use App\Support\ApiException;
 use App\Support\ApiResponse;
 use App\Support\AuditLogger;
 use App\Support\ErrorCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Support\Facades\DB;
 
 class AdminOfferController extends Controller
@@ -31,6 +34,13 @@ class AdminOfferController extends Controller
         $offers = $query->paginate($perPage);
 
         return $this->paginated(AdminOfferResource::collection($offers));
+    }
+
+    public function services(Business $business): JsonResponse
+    {
+        return $this->paginated(JsonResource::collection(
+            Service::query()->whereBelongsTo($business)->select(['id', 'name'])->orderBy('name')->orderBy('id')->paginate(100),
+        ));
     }
 
     public function store(UpsertAdminOfferRequest $request): JsonResponse
