@@ -12,4 +12,5 @@ Route::withoutMiddleware([
 ])->group(function (): void {
     Route::view('/', 'site.home')->name('site.home');
     Route::view('/privacy-policy', 'site.privacy')->name('site.privacy');
+    Route::view('/kyc/location-picker', 'site.kyc-location-picker')->name('site.kyc-location-picker');
 });
