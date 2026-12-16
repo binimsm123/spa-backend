@@ -47,6 +47,7 @@ it('registers a pending business with a scoped owner and private KYC documents',
         ->assertJsonPath('data.status', 'pending')
         ->assertJsonPath('data.is_verified', false)
         ->assertJsonPath('data.is_online', false)
+        ->assertJsonPath('data.accepts_offline_bookings', (bool) ($extraFields['accepts_offline_bookings'] ?? false))
         ->assertJsonPath('data.home_service', $extraFields['home_service'] ?? false)
         ->assertJsonPath('data.location_service', $extraFields['location_service'] ?? true)
         ->assertJsonPath('data.staff_number', $extraFields['staff_number'] ?? 0)
@@ -63,6 +64,7 @@ it('registers a pending business with a scoped owner and private KYC documents',
         ->assertJsonMissingPath('data.kyc_documents');
 
     $business = Business::query()->findOrFail($response->json('data.id'));
+    expect($business->accepts_offline_bookings)->toBe((bool) ($extraFields['accepts_offline_bookings'] ?? false));
     $response->assertJsonPath('data.kyc.documents.0.type', 'vat_pan_document')
         ->assertJsonPath('data.kyc.documents.0.view_url', url('/api/v1/business/'.$business->getKey().'/documents/vat_pan_document'));
     $this->get($response->json('data.kyc.documents.0.view_url'))->assertOk()->assertHeader('Content-Disposition', 'inline; filename='.'vat_pan_document.pdf');
@@ -82,13 +84,14 @@ it('registers a pending business with a scoped owner and private KYC documents',
 })->with([
     'without removed fields' => [[]],
     'with service options and staff count' => [[
-        'home_service' => true, 'location_service' => false, 'staff_number' => 6,
+        'home_service' => true, 'location_service' => false, 'staff_number' => 6, 'accepts_offline_bookings' => '1',
     ]],
     'accepts insurance while ignoring removed fields from older clients' => [[
         'vat_pan_number' => '123456789',
         'registration_number' => 'REG-12345',
         'owner_identity_type' => 'passport',
         'is_insured' => true,
+        'accepts_offline_bookings' => false,
     ]],
     'with public profile details' => [[
         'years_of_experience' => 8,
@@ -96,6 +99,19 @@ it('registers a pending business with a scoped owner and private KYC documents',
         'is_insured' => true,
     ]],
 ]);
+
+it('returns 422 for an invalid offline booking preference', function (): void {
+    Storage::fake('local');
+    $owner = User::factory()->create();
+
+    $this->actingAs($owner, 'sanctum')->post('/api/v1/business/register', businessRegistrationPayload([
+        'accepts_offline_bookings' => 'maybe',
+    ]), ['Accept' => 'application/json'])->assertUnprocessable()
+        ->assertJsonValidationErrors(['accepts_offline_bookings' => 'The accepts offline bookings field must be true or false.']);
+
+    $this->assertDatabaseCount('businesses', 0);
+    expect(Storage::disk('local')->allFiles())->toBe([]);
+});
 
 it('requires the business information and all KYC documents', function (): void {
     Storage::fake('local');

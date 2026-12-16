@@ -31,6 +31,7 @@ class BusinessResource extends JsonResource
             'is_online' => (bool) $this->is_online,
             'home_service' => (bool) $this->home_service,
             'location_service' => (bool) $this->location_service,
+            'accepts_offline_bookings' => (bool) $this->accepts_offline_bookings,
             'staff_number' => (int) $this->staff_number,
             'outlet_number' => (int) $this->outlet_number,
             'rating_average' => (float) $this->rating_average,

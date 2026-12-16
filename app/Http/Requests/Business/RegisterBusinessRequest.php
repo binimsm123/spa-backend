@@ -49,6 +49,7 @@ class RegisterBusinessRequest extends FormRequest
             'timezone' => ['sometimes', 'timezone:all'],
             'home_service' => ['sometimes', 'boolean'],
             'location_service' => ['sometimes', 'boolean'],
+            'accepts_offline_bookings' => ['sometimes', 'boolean'],
             'staff_number' => ['sometimes', 'integer', 'min:0', 'max:2147483647'],
             'outlet_number' => ['sometimes', 'integer', 'min:1', 'max:2147483647'],
             'is_insured' => ['sometimes', 'boolean'],
