@@ -207,6 +207,18 @@ class AdminBusinessController extends Controller
         return $this->resource(BusinessResource::make($updated), 'Business updated.');
     }
 
+    public function destroy(Request $request, Business $business, BusinessService $businesses): JsonResponse
+    {
+        DB::transaction(function () use ($request, $business, $businesses): void {
+            $locked = Business::query()->lockForUpdate()->findOrFail($business->getKey());
+            abort_unless($businesses->delete($locked), 500, 'Unable to delete business.');
+
+            AuditLogger::record($request->user(), 'business.deleted', 'business', $locked->getKey());
+        });
+
+        return $this->success(null, 'Business deleted.');
+    }
+
     public function updateHours(Request $request, Business $business, BusinessService $businesses): JsonResponse
     {
         $data = $request->validate([

@@ -257,6 +257,26 @@ it('lists users and disables an account with audit trail', function (): void {
         ->and(AuditLog::query()->where('action', 'user.disabled')->exists())->toBeTrue();
 });
 
+it('allows only business managers to soft delete businesses', function (): void {
+    [$business] = createBusinessWithService();
+    $endpoint = '/api/v1/admin/businesses/'.$business->id;
+
+    $this->deleteJson($endpoint)->assertUnauthorized();
+    $this->actingAs(User::factory()->create(), 'sanctum')->deleteJson($endpoint)->assertForbidden();
+
+    $admin = actingAsSuperadmin();
+    $this->deleteJson($endpoint)->assertOk();
+
+    $this->assertSoftDeleted($business);
+    $this->assertDatabaseHas('audit_logs', [
+        'actor_user_id' => $admin->id,
+        'action' => 'business.deleted',
+        'target_type' => 'business',
+        'target_id' => $business->id,
+    ]);
+    $this->getJson($endpoint)->assertNotFound();
+});
+
 it('verifies and suspends businesses with audit trail', function (): void {
     $admin = actingAsSuperadmin();
     [$business] = createBusinessWithService();

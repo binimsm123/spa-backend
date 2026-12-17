@@ -46,6 +46,7 @@ Route::middleware(['auth:sanctum', 'throttle:admin', 'permission:admin.dashboard
         Route::post('businesses', [AdminBusinessController::class, 'store']);
         Route::get('businesses/{business}', [AdminBusinessController::class, 'show'])->whereUlid('business');
         Route::patch('businesses/{business}', [AdminBusinessController::class, 'update'])->whereUlid('business');
+        Route::delete('businesses/{business}', [AdminBusinessController::class, 'destroy'])->whereUlid('business');
         Route::post('businesses/{business}/owner-password', [AdminBusinessController::class, 'resetOwnerPassword'])
             ->middleware('permission:admin.users.manage')->whereUlid('business');
         Route::put('businesses/{business}/hours', [AdminBusinessController::class, 'updateHours'])->whereUlid('business');
